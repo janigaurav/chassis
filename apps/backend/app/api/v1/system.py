@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy.orm import Session
 
 from app.api.deps import (
@@ -22,6 +22,12 @@ from app.services.system_service import (
     get_system_info,
     get_system_metrics,
     read_control_plane_logs,
+)
+from app.services.update_service import (
+    UpdateError,
+    apply_update,
+    check_for_updates,
+    get_local_version_info,
 )
 
 router = APIRouter(prefix="/system", tags=["system"])
@@ -80,3 +86,38 @@ def read_system_logs(
     lines: int = Query(default=100, ge=1, le=1000),
 ) -> dict[str, Any]:
     return read_control_plane_logs(config.logs_dir, lines=lines)
+
+
+@router.get("/update")
+def read_local_version(
+    config: Annotated[ChassisConfig, Depends(get_config)],
+) -> dict[str, Any]:
+    return get_local_version_info(config)
+
+
+@router.get("/update/check")
+def check_system_updates(
+    config: Annotated[ChassisConfig, Depends(get_config)],
+) -> dict[str, Any]:
+    try:
+        return check_for_updates(config)
+    except UpdateError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=exc.message,
+        ) from exc
+
+
+@router.post("/update/apply")
+def apply_system_update(
+    config: Annotated[ChassisConfig, Depends(get_config)],
+) -> dict[str, Any]:
+    try:
+        return apply_update(config)
+    except UpdateError as exc:
+        code = (
+            status.HTTP_409_CONFLICT
+            if exc.code in ("dirty_working_tree", "detached_head")
+            else status.HTTP_400_BAD_REQUEST
+        )
+        raise HTTPException(status_code=code, detail=exc.message) from exc

@@ -3,6 +3,7 @@ import type {
   ApiKeyInfo,
   GatewayRequestItem,
   LlamaPresetItem,
+  LocalVersionInfo,
   LogsResponse,
   ModelItem,
   RuntimeInstanceItem,
@@ -11,6 +12,8 @@ import type {
   SystemHealth,
   SystemInfo,
   SystemMetrics,
+  UpdateApplyResponse,
+  UpdateCheckResponse,
 } from "../types/system";
 
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
@@ -47,6 +50,20 @@ export function fetchSystemInfo(): Promise<SystemInfo> {
 
 export function fetchSystemMetrics(limit = 50): Promise<SystemMetrics> {
   return requestJson<SystemMetrics>(`/api/v1/system/metrics?limit=${limit}`);
+}
+
+export function fetchLocalVersion(): Promise<LocalVersionInfo> {
+  return requestJson<LocalVersionInfo>("/api/v1/system/update");
+}
+
+export function checkForUpdates(): Promise<UpdateCheckResponse> {
+  return requestJson<UpdateCheckResponse>("/api/v1/system/update/check");
+}
+
+export function applyUpdate(): Promise<UpdateApplyResponse> {
+  return requestJson<UpdateApplyResponse>("/api/v1/system/update/apply", {
+    method: "POST",
+  });
 }
 
 export function fetchSystemLogs(lines = 120): Promise<LogsResponse> {

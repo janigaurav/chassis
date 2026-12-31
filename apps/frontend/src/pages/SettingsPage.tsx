@@ -1,6 +1,16 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { updateSettings } from "../services/api";
-import type { SettingsResponse } from "../types/system";
+import {
+  applyUpdate,
+  checkForUpdates,
+  fetchLocalVersion,
+  updateSettings,
+} from "../services/api";
+import type {
+  LocalVersionInfo,
+  SettingsResponse,
+  UpdateApplyResponse,
+  UpdateCheckResponse,
+} from "../types/system";
 
 interface SettingsPageProps {
   settingsData: SettingsResponse | null;
@@ -14,6 +24,66 @@ export function SettingsPage({ settingsData, onUpdated }: SettingsPageProps) {
   const [saving, setSaving] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  const [versionInfo, setVersionInfo] = useState<LocalVersionInfo | null>(null);
+  const [updateCheck, setUpdateCheck] = useState<UpdateCheckResponse | null>(null);
+  const [updateResult, setUpdateResult] = useState<UpdateApplyResponse | null>(null);
+  const [checkingUpdates, setCheckingUpdates] = useState(false);
+  const [applyingUpdate, setApplyingUpdate] = useState(false);
+  const [updateError, setUpdateError] = useState<string | null>(null);
+
+  useEffect(() => {
+    void fetchLocalVersion()
+      .then(setVersionInfo)
+      .catch(() => {
+        // Keep page functional even if version probe fails.
+      });
+  }, []);
+
+  async function handleCheckUpdates() {
+    setUpdateError(null);
+    setUpdateResult(null);
+    setCheckingUpdates(true);
+    try {
+      const res = await checkForUpdates();
+      setUpdateCheck(res);
+      setVersionInfo(res);
+    } catch (err) {
+      setUpdateError(err instanceof Error ? err.message : "Failed to check for updates.");
+    } finally {
+      setCheckingUpdates(false);
+    }
+  }
+
+  async function handleApplyUpdate() {
+    setUpdateError(null);
+    setUpdateResult(null);
+    setApplyingUpdate(true);
+    try {
+      const res = await applyUpdate();
+      setUpdateResult(res);
+      setUpdateCheck((prev) =>
+        prev
+          ? {
+              ...prev,
+              current_commit: res.current_commit,
+              latest_commit: res.current_commit,
+              commits_behind: 0,
+              update_available: false,
+              commits: [],
+            }
+          : prev,
+      );
+      setVersionInfo((prev) =>
+        prev ? { ...prev, current_commit: res.current_commit, branch: res.branch } : prev,
+      );
+      onUpdated();
+    } catch (err) {
+      setUpdateError(err instanceof Error ? err.message : "Update failed.");
+    } finally {
+      setApplyingUpdate(false);
+    }
+  }
 
   useEffect(() => {
     if (!settingsData) {
@@ -184,6 +254,120 @@ export function SettingsPage({ settingsData, onUpdated }: SettingsPageProps) {
                 </dd>
               </div>
             </dl>
+          </article>
+
+          <article className="lg:col-span-2 rounded border border-[#e2dfd7] bg-white p-5 space-y-4">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <h2 className="text-sm font-semibold text-[#16181d]">Updates &amp; Backup</h2>
+                <p className="mt-1 text-xs text-[#5a606b]">
+                  Checks GitHub only when you click the button. Updates save a backup of your
+                  database, <span className="font-mono">config/local.yaml</span>, and local API key
+                  under <span className="font-mono">data/backups/</span> before pulling.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={checkingUpdates || applyingUpdate}
+                  onClick={() => void handleCheckUpdates()}
+                  className="rounded border border-[#d6d2c9] bg-white px-3 py-1.5 text-xs font-medium text-[#16181d] hover:bg-[#f2f0ea] disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#0f766e]"
+                >
+                  {checkingUpdates ? "Checking..." : "Check for updates"}
+                </button>
+                <button
+                  type="button"
+                  disabled={
+                    applyingUpdate ||
+                    checkingUpdates ||
+                    !updateCheck?.update_available ||
+                    Boolean(versionInfo?.dirty)
+                  }
+                  onClick={() => void handleApplyUpdate()}
+                  className="rounded bg-[#0f766e] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#0d625b] disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0f766e]"
+                >
+                  {applyingUpdate ? "Updating..." : "Update now"}
+                </button>
+              </div>
+            </div>
+
+            {versionInfo ? (
+              <p className="font-mono text-xs text-[#424852]">
+                Version {versionInfo.version}
+                {versionInfo.branch ? ` | ${versionInfo.branch}` : ""}
+                {versionInfo.current_commit ? ` (${versionInfo.current_commit})` : ""}
+                {versionInfo.dirty ? " | local uncommitted changes detected" : ""}
+              </p>
+            ) : null}
+
+            {versionInfo && !versionInfo.supported && versionInfo.reason ? (
+              <p className="text-xs text-[#5a606b]">{versionInfo.reason}</p>
+            ) : null}
+
+            {updateError ? (
+              <p className="text-sm text-[#9f2d20]" role="alert">
+                {updateError}
+              </p>
+            ) : null}
+
+            {updateCheck && !updateCheck.update_available && !updateResult ? (
+              <p className="text-sm text-[#0f766e]" role="status">
+                You are up to date ({updateCheck.current_commit ?? versionInfo?.version}).
+              </p>
+            ) : null}
+
+            {updateCheck?.update_available ? (
+              <div className="rounded border border-[#b9dfd6] bg-[#eef7f5] p-3 space-y-2">
+                <p className="text-sm font-medium text-[#0f766e]" role="status">
+                  {updateCheck.commits_behind} update(s) available (
+                  {updateCheck.current_commit} -&gt; {updateCheck.latest_commit})
+                </p>
+                {updateCheck.dirty ? (
+                  <p className="text-xs text-[#9f2d20]">
+                    Commit or stash local edits to tracked files before updating.
+                  </p>
+                ) : null}
+                {updateCheck.commits.length > 0 ? (
+                  <ul className="space-y-1 font-mono text-xs text-[#2d323b]">
+                    {updateCheck.commits.map((c) => (
+                      <li key={c.sha}>
+                        {c.sha} ({c.date}): {c.subject}
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
+              </div>
+            ) : null}
+
+            {updateResult ? (
+              <div className="rounded border border-[#e2dfd7] bg-[#faf9f6] p-3 space-y-2 text-xs">
+                <p className="font-medium text-[#0f766e]" role="status">
+                  {updateResult.updated
+                    ? `Updated ${updateResult.previous_commit} -> ${updateResult.current_commit}.`
+                    : "Already up to date."}{" "}
+                  {updateResult.restart_required
+                    ? "Restart Chassis to load updated backend code."
+                    : ""}
+                </p>
+                <p className="font-mono text-[#5a606b] break-all">
+                  Backup: {updateResult.backup_path}
+                </p>
+                <ul className="space-y-1 text-[#424852]">
+                  {updateResult.steps.map((s) => (
+                    <li key={s.step} className="font-mono">
+                      [{s.status}] {s.step}: {s.detail}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
+
+            <p className="text-xs text-[#5a606b]">
+              To update while Chassis is stopped (recommended on Windows so{" "}
+              <span className="font-mono">chassis.exe</span> is not locked), run{" "}
+              <span className="font-mono">.\scripts\update.ps1</span> or{" "}
+              <span className="font-mono">./scripts/update.sh</span>.
+            </p>
           </article>
         </div>
       )}

@@ -266,6 +266,48 @@ export interface SystemMetrics {
   };
 }
 
+export interface LocalVersionInfo {
+  version: string;
+  supported: boolean;
+  reason: string | null;
+  branch: string | null;
+  current_commit: string | null;
+  dirty: boolean;
+}
+
+export interface UpdateCommitItem {
+  sha: string;
+  subject: string;
+  date: string;
+}
+
+export interface UpdateCheckResponse extends LocalVersionInfo {
+  latest_commit: string | null;
+  commits_behind: number;
+  update_available: boolean;
+  commits: UpdateCommitItem[];
+  checked_at: string;
+}
+
+export interface UpdateStepResult {
+  step: string;
+  status: string;
+  detail: string;
+}
+
+export interface UpdateApplyResponse {
+  updated: boolean;
+  previous_commit: string | null;
+  current_commit: string | null;
+  branch: string;
+  backup_path: string;
+  restored_files: string[];
+  frontend_rebuilt: boolean;
+  backend_synced: boolean;
+  restart_required: boolean;
+  steps: UpdateStepResult[];
+}
+
 export interface SettingsResponse {
   config: {
     app: {

@@ -105,6 +105,22 @@ Default settings live in [config/default.yaml](config/default.yaml). Override th
 
 Chassis binds to `127.0.0.1` by default and collects no telemetry.
 
+## Updating
+
+In the dashboard under **Settings → Updates & Backup**, click **Check for updates** (Chassis never checks GitHub automatically on startup). If updates are available, click **Update now**. Before pulling, Chassis backs up `data/chassis.db`, `config/local.yaml`, and `data/.local_api_key` into `data/backups/update-<timestamp>/`, verifies they remain intact after `git pull --ff-only`, rebuilds `apps/frontend/dist`, syncs backend dependencies, and runs DB migrations.
+
+To update while Chassis is stopped (recommended on Windows so `chassis.exe` is not locked):
+
+```powershell
+# Windows PowerShell
+.\scripts\update.ps1
+```
+
+```bash
+# macOS / Linux
+./scripts/update.sh
+```
+
 ## Testing
 
 Backend (macOS, Linux, or Windows):
