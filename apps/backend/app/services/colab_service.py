@@ -222,19 +222,55 @@ def http_json(url, api_key=None, timeout=10):
 
 
 def check_gpu():
+    candidates = [
+        shutil.which("nvidia-smi"),
+        "/usr/local/nvidia/bin/nvidia-smi",
+        "/usr/bin/nvidia-smi",
+        "/usr/local/bin/nvidia-smi",
+    ]
+    smi = next(
+        (str(path) for path in candidates if path and Path(path).is_file()),
+        None,
+    )
+    if smi:
+        try:
+            output = subprocess.check_output(
+                [smi, "--query-gpu=name,memory.total", "--format=csv,noheader"],
+                text=True,
+                timeout=15,
+            ).strip()
+            first_line = output.splitlines()[0] if output else "unknown"
+            log(f"GPU detected: {first_line}")
+            os.environ["PATH"] = (
+                str(Path(smi).parent) + os.pathsep + os.environ.get("PATH", "")
+            )
+            return
+        except Exception as exc:
+            log(f"nvidia-smi failed ({exc}); trying PyTorch CUDA detection...")
+    else:
+        log("nvidia-smi not found; trying PyTorch CUDA detection...")
     try:
-        output = subprocess.check_output(
-            ["nvidia-smi", "--query-gpu=name,memory.total", "--format=csv,noheader"],
-            text=True,
-            timeout=15,
-        ).strip()
-    except Exception as exc:
-        raise RuntimeError(
-            "No NVIDIA GPU detected. In Colab choose Runtime > Change runtime type > "
-            "Hardware accelerator: T4 GPU, reconnect, and run this cell again."
-        ) from exc
-    first_line = output.splitlines()[0] if output else "unknown"
-    log(f"GPU detected: {first_line}")
+        import torch
+    except Exception:
+        torch = None
+    if torch is not None and torch.cuda.is_available():
+        props = torch.cuda.get_device_properties(0)
+        total_gib = props.total_memory / (1024 ** 3)
+        device_name = torch.cuda.get_device_name(0)
+        log(f"GPU detected via PyTorch: {device_name} ({total_gib:.1f} GiB)")
+        return
+    colab_gpu = os.environ.get("COLAB_GPU", "<unset>")
+    cuda_visible = os.environ.get("CUDA_VISIBLE_DEVICES", "<unset>")
+    driver_present = Path("/proc/driver/nvidia/version").is_file()
+    raise RuntimeError(
+        "No GPU runtime detected (nvidia-smi and PyTorch CUDA are unavailable). "
+        "In Colab choose Runtime > Change runtime type > Hardware accelerator: T4 GPU, "
+        "click Save, then Runtime > Disconnect and delete runtime (or Reconnect) and "
+        "rerun this cell. GPU assignment is not guaranteed on free Colab; retry later "
+        "if no GPU is available. Diagnostics: "
+        f"COLAB_GPU={colab_gpu}, CUDA_VISIBLE_DEVICES={cuda_visible}, "
+        f"nvidia_driver={'yes' if driver_present else 'no'}."
+    )
 
 
 def download_file(url, destination, headers=None):

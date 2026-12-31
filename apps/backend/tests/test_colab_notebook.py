@@ -75,6 +75,9 @@ def test_generate_colab_notebook_for_hf_repo(test_config: ChassisConfig) -> None
         assert "shell=True" not in script
         assert "huggingface_hub" in script
         assert "nvidia-smi" in script
+        assert "/usr/local/nvidia/bin/nvidia-smi" in script
+        assert "PyTorch CUDA" in script
+        assert "Disconnect and delete runtime" in script
         assert "Qwen3-4B-GGUF-Q4_K_M" in "".join(notebook["cells"][0]["source"])
         assert "idle timeout disabled" in "".join(notebook["cells"][0]["source"])
 

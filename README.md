@@ -23,7 +23,7 @@ Later phases add Ollama support, model catalog downloads, monitoring metrics, an
 Chassis can prepare a Google Colab free-GPU worker notebook. Colab has no provisioning API, so Chassis generates the self-contained bundle and you run it manually:
 
 1. In **Runtimes → Google Colab Free GPU**, use the default T4 preset (**Hugging Face repo + quant**: `unsloth/Qwen3.5-4B-GGUF` + `Q4_K_M`), pick the faster `Qwen3.5-2B` preset, choose your own **Hugging Face repo + quant**, or use a **Direct GGUF URL**. Optionally adjust context/session limits, then click **Generate Colab notebook**.
-2. Open [Google Colab](https://colab.research.google.com/), select a GPU runtime (T4), upload the downloaded `.ipynb`, and run its single code cell.
+2. Open [Google Colab](https://colab.research.google.com/), select a GPU runtime via **Runtime → Change runtime type → Hardware accelerator: T4 GPU → Save**, then reconnect/disconnect the old CPU runtime, upload the downloaded `.ipynb`, and run its single code cell. If the cell still reports no GPU, free GPU capacity was not assigned; wait and retry later.
 3. The cell installs `llama.cpp`, downloads the model, starts `llama-server` with an API key, warms up and benchmarks the model, opens a free Cloudflare Quick Tunnel, health-checks the public endpoint, and prints `CHASSIS_ENDPOINT`, `CHASSIS_API_KEY`, `CHASSIS_MODEL_ID`, and measured `CHASSIS_WARM_OUTPUT_TPS`.
 4. Paste `CHASSIS_ENDPOINT` into **Remote OpenAI Endpoints** below (the generated API key is prefilled), save the runtime, connect your registered model using the printed remote model ID, and verify with **Check health** / **Quick Completion Check**.
 
