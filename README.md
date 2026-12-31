@@ -28,7 +28,7 @@ Open `http://127.0.0.1:8787` in your browser. Press `Ctrl+C` to stop.
 - **Unified OpenAI gateway (`:4000/v1`):** Model aliases, readiness-gated switching, SSE streaming, payload sanitization, and rotatable local API keys (`ch_local_*`).
 - **Local `llama.cpp` management:** Binary discovery, GGUF import (with `mmproj` pairing and shard detection), `models.ini` preset import, supervised start/stop/restart, health checks, and logs.
 - **Remote OpenAI & free Colab T4 support:** Register any OpenAI-compatible HTTPS endpoint with server-side Bearer key injection, or generate a one-cell Google Colab `.ipynb` notebook.
-- **Local dashboard:** `Overview`, `Models`, `Runtimes`, `API & Integrations` (OpenCode & curl), `Hardware`, `Monitoring` (TTFT, `tok/s`, latency chart, error rate, CPU/RAM/VRAM), `Settings` (with manual check & backup-safe self-update), and `Logs`.
+- **Local dashboard:** `Overview`, `Models`, `Runtimes` (with collapsible local hardware details), `API & Integrations` (OpenCode & curl), `Monitoring` (TTFT, `tok/s`, latency chart, error rate, toggleable host stats), `Settings` (with manual check & backup-safe self-update), and `Logs`.
 - **Privacy by default:** Localhost-only binding, zero telemetry, redacted logs, and in-memory request metrics with no prompts or completions stored.
 
 ## Documentation
