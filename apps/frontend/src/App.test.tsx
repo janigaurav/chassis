@@ -369,5 +369,12 @@ describe("App", () => {
     await waitFor(() => {
       expect(screen.getByText(/"model": "chassis\/colab-qwen"/)).toBeInTheDocument();
     });
+    expect(screen.getByRole("button", { name: "OpenCode" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "curl" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Aider" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Continue" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Cline / Roo Code" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Claude Code" })).not.toBeInTheDocument();
+    expect(screen.getByText("opencode.json")).toBeInTheDocument();
   });
 });

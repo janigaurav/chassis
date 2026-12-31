@@ -2,7 +2,7 @@
 
 Local LLM orchestrator and OpenAI-compatible gateway for coding agents. It runs on your own machine with no required cloud account or subscription.
 
-## What is working (Phase 0 to Phase 2)
+## What is working
 
 - FastAPI control plane at `http://127.0.0.1:8787` and OpenAI-compatible gateway at `http://127.0.0.1:4000/v1`
 - Health, readiness, hardware, local metrics, request history, and log endpoints (`/health`, `/ready`, `/api/v1/system/health`, `/api/v1/system/info`, `/api/v1/system/metrics`, `/api/v1/system/logs`, `/api/v1/system/requests`)
@@ -17,6 +17,26 @@ Local LLM orchestrator and OpenAI-compatible gateway for coding agents. It runs 
 - Local React, TypeScript, Vite, and Tailwind CSS dashboard (`Overview`, `Models`, `Runtimes`, `API & Integrations`, `Hardware`, `Monitoring`, `Settings`, `Logs`)
 
 Still planned: Hugging Face model search and resumable GGUF downloads (Phase 4), optional Ollama adapter (Phase 3), automatic crash recovery and backoff (Phase 6), and packaged installers (Phase 7). See [docs/client-compatibility-notes.md](docs/client-compatibility-notes.md) for coding-agent payload notes, [CONTRIBUTING.md](CONTRIBUTING.md) for contributor setup, and [SECURITY.md](SECURITY.md) for our local-first security posture.
+
+### Untested Client Integrations (TODO)
+
+Only **OpenCode** and **curl** are verified and shown in the dashboard right now. These clients are still untested:
+
+- Aider
+- Continue
+- Cline / Roo Code
+- Claude Code (requires Anthropic `/v1/messages` compatibility)
+
+## Connecting OpenCode
+
+1. Start Chassis (`uv run --directory apps/backend chassis`) and open `http://127.0.0.1:8787`.
+2. Start a local `llama.cpp` model or connect a remote/Colab endpoint in **Runtimes**.
+3. Open **API & Integrations**, create a model alias (or use an existing one), and click **Activate** until it shows `ready`.
+4. Click **Reveal** on **Local API Key** so the OpenCode snippet includes your local key.
+5. Copy the generated JSON and save it as `opencode.json` in your project directory (or `~/.config/opencode/opencode.json` for global use).
+6. Run `opencode` in that directory (or `opencode run --model chassis/<alias> --title test "your prompt"` for headless CLI runs).
+
+Note: When using Google Colab `llama-server`, keep `parallel` at `2` (the default) because OpenCode sends a session-title request and the main turn in parallel at startup.
 
 ## Free Google Colab GPU (MVP)
 

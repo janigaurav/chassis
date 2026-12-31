@@ -16,7 +16,7 @@ interface IntegrationsPageProps {
   onApiKeyUpdated: (next: ApiKeyInfo) => void;
 }
 
-type ClientGuide = "opencode" | "aider" | "continue" | "cline" | "curl" | "claude";
+type ClientGuide = "opencode" | "curl";
 
 export function IntegrationsPage({
   aliases,
@@ -163,30 +163,8 @@ export function IntegrationsPage({
           null,
           2,
         );
-      case "aider":
-        return `OPENAI_API_BASE=${gatewayUrl}\nOPENAI_API_KEY=${displayKey}\naider --model openai/${primaryAlias}`;
-      case "continue":
-        return JSON.stringify(
-          {
-            models: [
-              {
-                title: `Chassis (${primaryAlias})`,
-                provider: "openai",
-                model: primaryAlias,
-                apiBase: gatewayUrl,
-                apiKey: displayKey,
-              },
-            ],
-          },
-          null,
-          2,
-        );
-      case "cline":
-        return `API Provider: OpenAI Compatible\nBase URL: ${gatewayUrl}\nAPI Key: ${displayKey}\nModel ID: ${primaryAlias}`;
       case "curl":
         return `curl -sS ${gatewayUrl}/chat/completions -H "Content-Type: application/json" -H "Authorization: Bearer ${displayKey}" -d '{"model":"${primaryAlias}","messages":[{"role":"user","content":"Write a Python add(a, b) function."}],"stream":true}'`;
-      case "claude":
-        return `Claude Code requires Anthropic Messages API (/v1/messages) compatibility.\nChassis currently exposes OpenAI /v1/chat/completions only.\nDo not expect direct Claude Code support until an Anthropic compatibility layer is added.`;
     }
   }
 
@@ -382,16 +360,17 @@ export function IntegrationsPage({
 
       <section className="rounded border border-[#e2dfd7] bg-white p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-sm font-semibold text-[#16181d]">Coding Agent Configuration</h2>
+          <div>
+            <h2 className="text-sm font-semibold text-[#16181d]">Coding Agent Configuration</h2>
+            <p className="mt-0.5 text-xs text-[#5a606b]">
+              Only tested integrations are shown here (OpenCode and curl).
+            </p>
+          </div>
           <div className="flex flex-wrap gap-1.5">
             {(
               [
                 ["opencode", "OpenCode"],
-                ["aider", "Aider"],
-                ["continue", "Continue"],
-                ["cline", "Cline / Roo Code"],
                 ["curl", "curl"],
-                ["claude", "Claude Code"],
               ] as [ClientGuide, string][]
             ).map(([id, label]) => (
               <button
@@ -411,13 +390,48 @@ export function IntegrationsPage({
           </div>
         </div>
 
+        {guide === "opencode" ? (
+          <ol className="list-decimal list-inside space-y-1 text-xs text-[#424852]">
+            <li>
+              Make sure your target alias above shows{" "}
+              <span className="font-mono text-[#0f766e]">ready</span> (click{" "}
+              <span className="font-medium text-[#16181d]">Activate</span> if needed).
+            </li>
+            <li>
+              Click <span className="font-medium text-[#16181d]">Reveal</span> on Local API Key
+              above so your real key fills into the snippet below.
+            </li>
+            <li>
+              Copy the JSON and save it as{" "}
+              <span className="font-mono text-[#16181d]">opencode.json</span> in your project
+              folder (or in{" "}
+              <span className="font-mono text-[#16181d]">~/.config/opencode/opencode.json</span>{" "}
+              for global use).
+            </li>
+            <li>
+              Run <span className="font-mono text-[#16181d]">opencode</span> in that folder, or
+              run a one-shot task with{" "}
+              <span className="font-mono text-[#16181d]">
+                opencode run --model chassis/{primaryAlias} --title test &quot;your prompt&quot;
+              </span>
+              .
+            </li>
+          </ol>
+        ) : (
+          <p className="text-xs text-[#424852]">
+            Click <span className="font-medium text-[#16181d]">Reveal</span> above to insert your
+            local API key, then run the command in bash, CMD, or PowerShell (use{" "}
+            <span className="font-mono text-[#16181d]">curl.exe</span> on Windows PowerShell).
+          </p>
+        )}
+
         <pre className="rounded border border-[#e2dfd7] bg-[#faf9f6] p-4 overflow-x-auto font-mono text-xs leading-5 text-[#16181d]">
           {snippet}
         </pre>
         <button
           type="button"
           onClick={() => void copyText(snippet, "configuration snippet", "snippet")}
-          className="rounded border border-[#d6d2c9] bg-white px-3 py-1.5 text-xs font-medium text-[#16181d] hover:bg-[#f2f0ea]"
+          className="rounded border border-[#d6d2c9] bg-white px-3 py-1.5 text-xs font-medium text-[#16181d] hover:bg-[#f2f0ea] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#0f766e]"
         >
           {copiedKey === "snippet" ? "Copied!" : "Copy snippet"}
         </button>
