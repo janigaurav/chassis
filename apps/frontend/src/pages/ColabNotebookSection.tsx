@@ -136,12 +136,18 @@ export function ColabNotebookSection({ onGenerated }: ColabNotebookSectionProps)
     <section className="rounded border border-[#e2dfd7] bg-white p-5 space-y-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h2 className="text-sm font-semibold text-[#16181d]">Google Colab Free GPU</h2>
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="text-sm font-semibold text-[#16181d]">Google Colab Free GPU</h2>
+            <span className="rounded border border-[#d6d2c9] bg-[#f7f6f2] px-2 py-0.5 font-mono text-[11px] font-medium text-[#5a606b]">
+              Experimental
+            </span>
+          </div>
           <p className="mt-1 text-sm text-[#5a606b]">
-            Generate a one-cell Colab notebook that installs llama.cpp, downloads a GGUF model,
-            starts llama-server with an API key, opens a free Cloudflare Quick Tunnel, and prints
-            the endpoint to paste below. Colab has no provisioning API, so you start the notebook
-            yourself; Chassis prepares the worker bundle and API key.
+            Experimental, user-launched worker bundle. Generates a one-cell Colab notebook that
+            installs llama.cpp, downloads a GGUF model, starts llama-server with an API key, opens
+            a free Cloudflare Quick Tunnel, and prints the endpoint to paste below. Free Colab
+            runtimes can be reclaimed without warning and carry ToS restrictions on web-service
+            hosting; use only for personal interactive work.
           </p>
         </div>
         <a

@@ -1,4 +1,6 @@
-# Free Google Colab GPU Setup
+# Free Google Colab GPU Setup (Experimental)
+
+> **Experimental:** Google Colab's free managed runtimes prohibit web-service/remote-hosting use without compute units and can be reclaimed without warning. Chassis keeps this generator as an optional, user-launched helper for personal interactive work rather than a core dependency. Kaggle free notebooks are outside Chassis's remote LLM-serving scope.
 
 Google Colab has no provisioning API, so Chassis generates a self-contained one-cell `.ipynb` notebook that you upload and run manually. It starts `llama-server` with an API key behind a free Cloudflare Quick Tunnel and prints connection details for Chassis.
 

@@ -1,6 +1,6 @@
 # Chassis
 
-Self-hosted, local-first LLM orchestrator and OpenAI-compatible gateway for coding agents. No mandatory subscription, no cloud account, and no telemetry.
+Self-hosted, free-first LLM orchestrator and OpenAI-compatible gateway for coding agents. No mandatory subscription, no paid cloud GPU provisioning, no payment methods, and no telemetry.
 
 Chassis binds a control plane (`http://127.0.0.1:8787`) and a unified OpenAI-compatible gateway (`http://127.0.0.1:4000/v1`) on localhost so coding agents stay pointed at one endpoint while you switch between local `llama.cpp` models and remote/Colab GPUs.
 
@@ -27,7 +27,7 @@ Open `http://127.0.0.1:8787` in your browser. Press `Ctrl+C` to stop.
 
 - **Unified OpenAI gateway (`:4000/v1`):** Model aliases, readiness-gated switching, SSE streaming, payload sanitization, and rotatable local API keys (`ch_local_*`).
 - **Local `llama.cpp` management:** Binary discovery, GGUF import (with `mmproj` pairing and shard detection), `models.ini` preset import, supervised start/stop/restart, health checks, and logs.
-- **Remote OpenAI & free Colab T4 support:** Register any OpenAI-compatible HTTPS endpoint with server-side Bearer key injection, or generate a one-cell Google Colab `.ipynb` notebook.
+- **Remote OpenAI endpoints & experimental Colab T4 helper:** Register any user-owned OpenAI-compatible HTTPS endpoint with server-side Bearer key injection, or use the **experimental** one-cell Google Colab `.ipynb` generator.
 - **Local dashboard:** `Overview`, `Models`, `Runtimes` (with collapsible local hardware details), `API & Integrations` (OpenCode & curl), `Monitoring` (TTFT, `tok/s`, latency chart, error rate, toggleable host stats), `Settings` (with manual check & backup-safe self-update), and `Logs`.
 - **Privacy by default:** Localhost-only binding, zero telemetry, redacted logs, and in-memory request metrics with no prompts or completions stored.
 
@@ -36,7 +36,7 @@ Open `http://127.0.0.1:8787` in your browser. Press `Ctrl+C` to stop.
 | Guide | What it covers |
 |---|---|
 | [Connecting OpenCode & curl](docs/opencode-setup.md) | Step-by-step `opencode.json` setup, CLI usage, and common gotchas |
-| [Free Google Colab GPU](docs/colab-gpu.md) | One-cell T4 notebook flow, model choices, throughput, and caveats |
+| [Free Google Colab GPU (Experimental)](docs/colab-gpu.md) | One-cell T4 notebook flow, model choices, throughput, and caveats |
 | [Configuration, Updating & Testing](docs/configuration.md) | `CHASSIS_*` overrides, safe self-update scripts, backups, and test commands |
 | [Client Compatibility Notes](docs/client-compatibility-notes.md) | Payload sanitization, rejected parameters, and backend matrix |
 | [Contributing](CONTRIBUTING.md) | Local dev setup, checks, and PR guidelines |
