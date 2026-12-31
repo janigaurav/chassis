@@ -3,7 +3,6 @@ export type NavSection =
   | "models"
   | "runtimes"
   | "integrations"
-  | "hardware"
   | "monitoring"
   | "settings"
   | "logs";

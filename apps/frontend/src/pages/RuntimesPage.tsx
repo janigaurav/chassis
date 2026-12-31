@@ -7,14 +7,22 @@ import {
   stopRuntime,
   testRuntimeCompletion,
 } from "../services/api";
-import type { LlamaPresetItem, ModelItem, ModelRuntimeProfile, RuntimeItem } from "../types/system";
+import type {
+  LlamaPresetItem,
+  ModelItem,
+  ModelRuntimeProfile,
+  RuntimeItem,
+  SystemInfo,
+} from "../types/system";
 import { ColabNotebookSection, type GeneratedColabNotebook } from "./ColabNotebookSection";
+import { HardwarePage } from "./HardwarePage";
 import { RemoteRuntimesSection } from "./RemoteRuntimesSection";
 
 interface RuntimesPageProps {
   runtimes: RuntimeItem[];
   models: ModelItem[];
   presets: LlamaPresetItem[];
+  info?: SystemInfo | null;
   preselectedModelId: string | null;
   defaultContextLength?: number;
   defaultParallelSlots?: number;
@@ -29,6 +37,7 @@ export function RuntimesPage({
   runtimes,
   models,
   presets,
+  info = null,
   preselectedModelId,
   defaultContextLength = 8192,
   defaultParallelSlots = 1,
@@ -58,6 +67,7 @@ export function RuntimesPage({
   const [probePrompt, setProbePrompt] = useState("Reply with OK and a 1-line greeting.");
   const [probeReply, setProbeReply] = useState<string | null>(null);
   const [probing, setProbing] = useState(false);
+  const [showHardware, setShowHardware] = useState(false);
   const [colabPrefill, setColabPrefill] = useState<GeneratedColabNotebook | null>(null);
 
   function applyProfileToForm(profile: ModelRuntimeProfile | undefined) {
@@ -694,6 +704,28 @@ export function RuntimesPage({
         onRefresh={onRefresh}
         colabPrefill={colabPrefill}
       />
+
+      <section className="rounded border border-[#e2dfd7] bg-white p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-sm font-semibold text-[#16181d]">Local Hardware Details</h2>
+            <p className="mt-0.5 text-xs text-[#5a606b]">
+              Only needed when running local llama.cpp models on this machine.
+            </p>
+          </div>
+          {!active ? (
+            <button
+              type="button"
+              aria-expanded={showHardware}
+              onClick={() => setShowHardware((prev) => !prev)}
+              className="rounded border border-[#d6d2c9] bg-white px-3 py-1.5 text-xs font-medium text-[#16181d] hover:bg-[#f2f0ea] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#0f766e]"
+            >
+              {showHardware ? "Hide local hardware" : "Show local hardware"}
+            </button>
+          ) : null}
+        </div>
+        {active || showHardware ? <HardwarePage info={info} /> : null}
+      </section>
     </div>
   );
 }

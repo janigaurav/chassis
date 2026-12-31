@@ -76,6 +76,44 @@ describe("RuntimesPage polish", () => {
     );
 
     expect(screen.getByRole("alert")).toHaveTextContent("CUDA out of memory while loading model");
+    expect(screen.getByRole("button", { name: "Show local hardware" })).toBeInTheDocument();
+  });
+
+  it("expands folded local hardware details on demand", () => {
+    render(
+      <RuntimesPage
+        runtimes={[baseRuntime]}
+        models={[baseModel]}
+        presets={[]}
+        info={{
+          os: { system: "Windows", release: "11", version: "10.0", architecture: "AMD64" },
+          cpu: { model: "Ryzen Test CPU", physical_cores: 6, logical_cores: 12, usage_percent: 10 },
+          memory: {
+            total_bytes: 16 * 1024 ** 3,
+            available_bytes: 8 * 1024 ** 3,
+            used_bytes: 8 * 1024 ** 3,
+            used_percent: 50,
+          },
+          disk: {
+            path: "models",
+            total_bytes: 500 * 1024 ** 3,
+            free_bytes: 200 * 1024 ** 3,
+            used_bytes: 300 * 1024 ** 3,
+          },
+          gpus: [],
+          devices: [],
+          available_backends: ["cpu", "vulkan"],
+          hardware_detection_note: "Baseline",
+        }}
+        preselectedModelId={null}
+        onRefresh={async () => {}}
+        onOpenLogs={() => {}}
+      />,
+    );
+
+    expect(screen.queryByText("Ryzen Test CPU")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Show local hardware" }));
+    expect(screen.getByText("Ryzen Test CPU")).toBeInTheDocument();
   });
 
   it("uses persisted default context/parallel and validates invalid context size", async () => {

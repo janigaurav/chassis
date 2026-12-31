@@ -10,14 +10,7 @@ export function HardwarePage({ info }: HardwarePageProps) {
   const gpus = info?.gpus ?? [];
 
   return (
-    <div className="space-y-6">
-      <header className="border-b border-[#e2dfd7] pb-4">
-        <h1 className="text-xl font-semibold tracking-tight text-[#16181d]">Hardware</h1>
-        <p className="mt-1 text-sm text-[#5a606b]">
-          Detected local compute, memory, and storage capacity used to validate model fit.
-        </p>
-      </header>
-
+    <div className="space-y-4">
       {!info ? (
         <p className="text-sm text-[#5a606b]">Loading hardware metrics...</p>
       ) : (

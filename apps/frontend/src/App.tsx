@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
 import { Layout } from "./components/Layout";
-import { HardwarePage } from "./pages/HardwarePage";
 import { IntegrationsPage } from "./pages/IntegrationsPage";
 import { LogsPage } from "./pages/LogsPage";
 import { ModelsPage } from "./pages/ModelsPage";
@@ -166,6 +165,7 @@ export function App() {
           runtimes={runtimes}
           models={models}
           presets={presets}
+          info={info}
           preselectedModelId={preselectedModelId}
           defaultContextLength={defaultContextLength}
           defaultParallelSlots={defaultParallelSlots}
@@ -184,8 +184,6 @@ export function App() {
           onApiKeyUpdated={(next) => setApiKeyInfo(next)}
         />
       ) : null}
-
-      {activeSection === "hardware" ? <HardwarePage info={info} /> : null}
 
       {activeSection === "settings" ? (
         <SettingsPage settingsData={settingsData} onUpdated={() => loadData()} />

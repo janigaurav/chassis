@@ -17,7 +17,6 @@ const NAV_ITEMS: { id: NavSection; label: string; phase?: string }[] = [
   { id: "models", label: "Models" },
   { id: "runtimes", label: "Runtimes" },
   { id: "integrations", label: "API & Integrations" },
-  { id: "hardware", label: "Hardware" },
   { id: "monitoring", label: "Monitoring" },
   { id: "settings", label: "Settings" },
   { id: "logs", label: "Logs" },
@@ -55,13 +54,6 @@ function NavIcon({ id }: { id: NavSection }) {
       return (
         <svg className={shared} viewBox="0 0 16 16" fill="none" aria-hidden="true">
           <path d="M5 5L2 8L5 11M11 5L14 8L11 11M9 3L7 13" stroke="currentColor" strokeWidth="1.5" />
-        </svg>
-      );
-    case "hardware":
-      return (
-        <svg className={shared} viewBox="0 0 16 16" fill="none" aria-hidden="true">
-          <rect x="4" y="4" width="8" height="8" stroke="currentColor" strokeWidth="1.5" />
-          <path d="M6 2V4M10 2V4M6 12V14M10 12V14M2 6H4M2 10H4M12 6H14M12 10H14" stroke="currentColor" strokeWidth="1.5" />
         </svg>
       );
     case "monitoring":
