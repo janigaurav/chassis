@@ -179,6 +179,8 @@ export function App() {
         <IntegrationsPage
           aliases={aliases}
           models={models}
+          runtimes={runtimes}
+          defaultContextLength={defaultContextLength}
           apiKeyInfo={apiKeyInfo}
           onRefresh={() => loadData()}
           onApiKeyUpdated={(next) => setApiKeyInfo(next)}

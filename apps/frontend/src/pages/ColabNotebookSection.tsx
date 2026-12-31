@@ -415,6 +415,43 @@ export function ColabNotebookSection({ onGenerated }: ColabNotebookSectionProps)
             />
           </div>
         </div>
+        <div className="rounded border border-[#e2dfd7] bg-[#faf9f6] p-3 space-y-2">
+          <p className="text-xs font-medium text-[#2d323b]">Typical GPU VRAM Fit Guide</p>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="border-b border-[#e2dfd7] text-[#5a606b]">
+                <tr>
+                  <th className="py-1 pr-3 font-medium">GPU (VRAM)</th>
+                  <th className="py-1 pr-3 font-medium">Model Guidance</th>
+                  <th className="py-1 font-medium">Typical Context</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#efede7] font-mono text-[#2d323b]">
+                <tr>
+                  <td className="py-1 pr-3">T4 (16 GB) fast</td>
+                  <td className="py-1 pr-3">Qwen3.5-4B Q4_K_M (~2.7 GB)</td>
+                  <td className="py-1">8k to 16k</td>
+                </tr>
+                <tr>
+                  <td className="py-1 pr-3">T4 (16 GB) larger</td>
+                  <td className="py-1 pr-3">7B to 14B Q4_K_M (~4.7 to 9 GB)</td>
+                  <td className="py-1">8k to 16k</td>
+                </tr>
+                <tr>
+                  <td className="py-1 pr-3">L4 (24 GB)</td>
+                  <td className="py-1 pr-3">14B Q4_K_M to Q5_K_M</td>
+                  <td className="py-1">16k to 32k</td>
+                </tr>
+                <tr>
+                  <td className="py-1 pr-3">A100 (40 GB)</td>
+                  <td className="py-1 pr-3">30B Q4_K_M class</td>
+                  <td className="py-1">32k+</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
         <p className="text-xs text-[#5a606b]">
           Use 0 minutes to disable the session limit or idle timeout. Max session minutes must
           otherwise be between 15 and 720. The generated notebook embeds the API key and optional

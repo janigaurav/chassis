@@ -6,11 +6,13 @@ import {
   fetchApiKeyInfo,
   rotateApiKey,
 } from "../services/api";
-import type { AliasItem, ApiKeyInfo, ModelItem } from "../types/system";
+import type { AliasItem, ApiKeyInfo, ModelItem, RuntimeItem } from "../types/system";
 
 interface IntegrationsPageProps {
   aliases: AliasItem[];
   models: ModelItem[];
+  runtimes?: RuntimeItem[];
+  defaultContextLength?: number;
   apiKeyInfo: ApiKeyInfo | null;
   onRefresh: () => void;
   onApiKeyUpdated: (next: ApiKeyInfo) => void;
@@ -21,6 +23,8 @@ type ClientGuide = "opencode" | "curl";
 export function IntegrationsPage({
   aliases,
   models,
+  runtimes = [],
+  defaultContextLength = 8192,
   apiKeyInfo,
   onRefresh,
   onApiKeyUpdated,
@@ -49,11 +53,40 @@ export function IntegrationsPage({
 
   const gatewayUrl = apiKeyInfo?.gateway_url ?? "http://127.0.0.1:4000/v1";
   const displayKey = revealedKey ?? "<YOUR_LOCAL_API_KEY>";
-  const primaryAlias =
-    aliases.find((item) => item.enabled && item.ready)?.alias ??
-    aliases.find((item) => item.enabled)?.alias ??
-    aliases[0]?.alias ??
-    "coding-fast";
+  const primaryAliasItem =
+    aliases.find((item) => item.enabled && item.ready) ??
+    aliases.find((item) => item.enabled) ??
+    aliases[0] ??
+    null;
+  const primaryAlias = primaryAliasItem?.alias ?? "coding-fast";
+  const primaryModel = primaryAliasItem
+    ? models.find((m) => m.id === primaryAliasItem.model_id) ?? null
+    : null;
+  const primaryActiveCtx = (() => {
+    if (!primaryAliasItem) {
+      return null;
+    }
+    for (const rt of runtimes) {
+      const active = rt.active_instance;
+      if (
+        active &&
+        (active.id === primaryAliasItem.runtime_instance_id ||
+          active.model_id === primaryAliasItem.model_id)
+      ) {
+        const raw = active.config?.ctx_size;
+        if (typeof raw === "number" && Number.isFinite(raw) && raw >= 256) {
+          return raw;
+        }
+      }
+    }
+    return null;
+  })();
+  const contextLimit =
+    primaryActiveCtx ??
+    primaryModel?.profile?.ctx_size ??
+    primaryModel?.context_length ??
+    defaultContextLength;
+  const outputLimit = Math.min(4096, Math.max(1024, Math.floor(contextLimit / 4)));
 
   async function handleCreateAlias(event: FormEvent) {
     event.preventDefault();
@@ -154,7 +187,13 @@ export function IntegrationsPage({
                   apiKey: displayKey,
                 },
                 models: {
-                  [primaryAlias]: { name: primaryAlias },
+                  [primaryAlias]: {
+                    name: primaryAlias,
+                    limit: {
+                      context: contextLimit,
+                      output: outputLimit,
+                    },
+                  },
                 },
               },
             },
