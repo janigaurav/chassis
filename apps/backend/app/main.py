@@ -16,8 +16,9 @@ from app import __version__
 from app.api.deps import get_db
 from app.api.v1.router import api_v1_router
 from app.core.config import ChassisConfig, load_config
-from app.core.logging import configure_logging
+from app.core.logging import close_logging, configure_logging
 from app.models.database import create_db_engine, create_session_factory, run_migrations
+from app.services.runtime_service import RuntimeManager
 from app.services.system_service import check_database_health
 
 logger = logging.getLogger("chassis.app")
@@ -34,9 +35,16 @@ def create_app(config: ChassisConfig | None = None) -> FastAPI:
         run_migrations(resolved_config.database_path)
 
         engine = create_db_engine(resolved_config.database_path)
+        session_factory = create_session_factory(engine)
+        runtime_manager = RuntimeManager(resolved_config)
+        with session_factory() as db:
+            runtime_manager.reconcile_orphaned_db_instances(db)
+            runtime_manager.detect_runtimes(db)
+
         app.state.config = resolved_config
         app.state.engine = engine
-        app.state.session_factory = create_session_factory(engine)
+        app.state.session_factory = session_factory
+        app.state.runtime_manager = runtime_manager
         app.state.started_at = time.monotonic()
 
         logger.info(
@@ -48,8 +56,10 @@ def create_app(config: ChassisConfig | None = None) -> FastAPI:
         try:
             yield
         finally:
+            runtime_manager.shutdown()
             engine.dispose()
             logger.info("Chassis control plane stopped cleanly")
+            close_logging()
 
     app = FastAPI(
         title="Chassis",

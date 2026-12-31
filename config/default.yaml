@@ -18,6 +18,9 @@ runtimes:
     enabled: true
     executable: auto
     default_host: 127.0.0.1
+    port_range_start: 8081
+    shutdown_timeout_seconds: 10
+    default_device: auto
 
   ollama:
     enabled: true

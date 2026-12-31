@@ -1,21 +1,25 @@
-import type { SystemHealth, SystemInfo } from "../types/system";
+import type { RuntimeItem, SystemHealth, SystemInfo } from "../types/system";
 import { formatBytes } from "../utils/format";
 
 interface OverviewPageProps {
   health: SystemHealth | null;
   info: SystemInfo | null;
+  runtimes: RuntimeItem[];
   error: string | null;
   onRefresh: () => void;
 }
 
-export function OverviewPage({ health, info, error, onRefresh }: OverviewPageProps) {
+export function OverviewPage({ health, info, runtimes, error, onRefresh }: OverviewPageProps) {
+  const llama = runtimes.find((rt) => rt.type === "llama.cpp") ?? null;
+  const active = llama?.active_instance ?? null;
+
   return (
     <div className="space-y-6">
       <header className="flex flex-wrap items-start justify-between gap-4 border-b border-[#e2dfd7] pb-4">
         <div>
           <h1 className="text-xl font-semibold tracking-tight text-[#16181d]">System Overview</h1>
           <p className="mt-1 text-sm text-[#5a606b]">
-            Local-first control plane status, storage readiness, and baseline host resources.
+            Local-first control plane status, active inference runtime, and host resources.
           </p>
         </div>
         <button
@@ -53,13 +57,13 @@ export function OverviewPage({ health, info, error, onRefresh }: OverviewPagePro
 
         <article className="rounded border border-[#e2dfd7] bg-white p-4">
           <p className="text-xs font-medium uppercase tracking-wider text-[#666d78]">
-            Database (SQLite)
+            Active Runtime
           </p>
           <p className="mt-2 text-lg font-semibold text-[#16181d]">
-            {health ? health.database.status : "Checking..."}
+            {active ? `${llama?.name} (${active.status})` : llama?.available ? "Idle" : "Unavailable"}
           </p>
-          <p className="mt-1 truncate font-mono text-xs text-[#5a606b]" title={health?.database.path}>
-            {health?.database.path ?? "data/chassis.db"}
+          <p className="mt-1 truncate font-mono text-xs text-[#5a606b]">
+            {active ? active.model_name ?? active.endpoint : llama?.version ?? "No binary detected"}
           </p>
         </article>
 
@@ -110,9 +114,9 @@ export function OverviewPage({ health, info, error, onRefresh }: OverviewPagePro
                 </dd>
               </div>
               <div className="flex justify-between gap-4">
-                <dt className="text-[#5a606b]">Models Disk Free</dt>
+                <dt className="text-[#5a606b]">Backends</dt>
                 <dd className="font-mono text-right text-[#16181d]">
-                  {formatBytes(info.disk.free_bytes)} / {formatBytes(info.disk.total_bytes)}
+                  {info.available_backends.join(", ")}
                 </dd>
               </div>
             </dl>
@@ -122,20 +126,19 @@ export function OverviewPage({ health, info, error, onRefresh }: OverviewPagePro
         </article>
 
         <article className="rounded border border-[#e2dfd7] bg-white p-5">
-          <h2 className="text-sm font-semibold text-[#16181d]">Phase 0 Foundation Status</h2>
+          <h2 className="text-sm font-semibold text-[#16181d]">Roadmap Status</h2>
           <p className="mt-2 text-sm text-[#5a606b]">
-            Chassis is running locally with persistent SQLite metadata and validated YAML
-            configuration. Next milestones build runtime supervision and unified routing on top of
-            this foundation:
+            SQLite persistence, local GGUF import, and supervised llama.cpp runtime management are
+            active. Next milestones add unified API routing and Ollama support:
           </p>
           <ul className="mt-4 space-y-2 text-sm text-[#2d323b]">
             <li className="flex items-center justify-between border-b border-[#f0ede6] pb-1.5">
               <span>Phase 1: llama.cpp adapter & GGUF import</span>
-              <span className="font-mono text-xs text-[#666d78]">Next</span>
+              <span className="font-mono text-xs text-[#0f766e]">Active</span>
             </li>
             <li className="flex items-center justify-between border-b border-[#f0ede6] pb-1.5">
               <span>Phase 2: OpenAI-compatible gateway (:4000/v1)</span>
-              <span className="font-mono text-xs text-[#666d78]">Planned</span>
+              <span className="font-mono text-xs text-[#666d78]">Next</span>
             </li>
             <li className="flex items-center justify-between">
               <span>Phase 3: Ollama adapter & multi-runtime aliases</span>

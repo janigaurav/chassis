@@ -1,11 +1,26 @@
 import { useCallback, useEffect, useState } from "react";
 import { Layout } from "./components/Layout";
 import { HardwarePage } from "./pages/HardwarePage";
+import { LogsPage } from "./pages/LogsPage";
+import { ModelsPage } from "./pages/ModelsPage";
 import { OverviewPage } from "./pages/OverviewPage";
 import { PlaceholderPage } from "./pages/PlaceholderPage";
+import { RuntimesPage } from "./pages/RuntimesPage";
 import { SettingsPage } from "./pages/SettingsPage";
-import { fetchSettings, fetchSystemHealth, fetchSystemInfo } from "./services/api";
-import type { SettingsResponse, SystemHealth, SystemInfo } from "./types/system";
+import {
+  fetchModels,
+  fetchRuntimes,
+  fetchSettings,
+  fetchSystemHealth,
+  fetchSystemInfo,
+} from "./services/api";
+import type {
+  ModelItem,
+  RuntimeItem,
+  SettingsResponse,
+  SystemHealth,
+  SystemInfo,
+} from "./types/system";
 import type { NavSection } from "./utils/format";
 
 export function App() {
@@ -13,18 +28,25 @@ export function App() {
   const [health, setHealth] = useState<SystemHealth | null>(null);
   const [info, setInfo] = useState<SystemInfo | null>(null);
   const [settingsData, setSettingsData] = useState<SettingsResponse | null>(null);
+  const [models, setModels] = useState<ModelItem[]>([]);
+  const [runtimes, setRuntimes] = useState<RuntimeItem[]>([]);
+  const [preselectedModelId, setPreselectedModelId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const loadData = useCallback(async () => {
     try {
-      const [healthRes, infoRes, settingsRes] = await Promise.all([
+      const [healthRes, infoRes, settingsRes, modelsRes, runtimesRes] = await Promise.all([
         fetchSystemHealth(),
         fetchSystemInfo(),
         fetchSettings(),
+        fetchModels(),
+        fetchRuntimes(),
       ]);
       setHealth(healthRes);
       setInfo(infoRes);
       setSettingsData(settingsRes);
+      setModels(modelsRes.models);
+      setRuntimes(runtimesRes.runtimes);
       setError(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to connect to Chassis backend.");
@@ -34,6 +56,11 @@ export function App() {
   useEffect(() => {
     void loadData();
   }, [loadData]);
+
+  function handleLoadModelInRuntime(modelId: string) {
+    setPreselectedModelId(modelId);
+    setActiveSection("runtimes");
+  }
 
   const isHealthy = health?.status === "ok" && !error;
   const statusLabel = error ? "Offline" : health?.status === "ok" ? "Ready" : "Starting";
@@ -46,7 +73,32 @@ export function App() {
       isHealthy={isHealthy}
     >
       {activeSection === "overview" ? (
-        <OverviewPage health={health} info={info} error={error} onRefresh={() => void loadData()} />
+        <OverviewPage
+          health={health}
+          info={info}
+          runtimes={runtimes}
+          error={error}
+          onRefresh={() => void loadData()}
+        />
+      ) : null}
+
+      {activeSection === "models" ? (
+        <ModelsPage
+          models={models}
+          defaultModelsDir={settingsData?.config.storage.models_directory ?? "models"}
+          onRefresh={() => void loadData()}
+          onLoadModel={handleLoadModelInRuntime}
+        />
+      ) : null}
+
+      {activeSection === "runtimes" ? (
+        <RuntimesPage
+          runtimes={runtimes}
+          models={models}
+          preselectedModelId={preselectedModelId}
+          onRefresh={() => void loadData()}
+          onOpenLogs={() => setActiveSection("logs")}
+        />
       ) : null}
 
       {activeSection === "hardware" ? <HardwarePage info={info} /> : null}
@@ -55,31 +107,7 @@ export function App() {
         <SettingsPage settingsData={settingsData} onUpdated={() => void loadData()} />
       ) : null}
 
-      {activeSection === "models" ? (
-        <PlaceholderPage
-          title="Models"
-          phase="Phase 4"
-          description="Local model registry, Hugging Face and Ollama catalog discovery, and resumable downloads."
-          deliverables={[
-            "Import existing local GGUF files and inspect quantization/context metadata",
-            "Search compatible open-weight models and track download progress/resume",
-            "Assign stable model aliases (coding-fast, coding-smart) without reconfiguring agents",
-          ]}
-        />
-      ) : null}
-
-      {activeSection === "runtimes" ? (
-        <PlaceholderPage
-          title="Runtimes"
-          phase="Phase 1 - Phase 3"
-          description="Supervised lifecycle management for llama.cpp and local Ollama instances."
-          deliverables={[
-            "Discover local llama-server binaries and Ollama installations automatically",
-            "Start, stop, and restart model instances with validated GPU layer and context settings",
-            "Track runtime state transitions and bounded crash recovery",
-          ]}
-        />
-      ) : null}
+      {activeSection === "logs" ? <LogsPage runtimes={runtimes} /> : null}
 
       {activeSection === "integrations" ? (
         <PlaceholderPage
@@ -102,18 +130,6 @@ export function App() {
           deliverables={[
             "Track TTFT, tokens per second, and model load duration locally",
             "Monitor host RAM, CPU, and GPU/VRAM usage during active coding-agent sessions",
-          ]}
-        />
-      ) : null}
-
-      {activeSection === "logs" ? (
-        <PlaceholderPage
-          title="Logs"
-          phase="Phase 1"
-          description="Control plane and managed runtime logs with credential redaction."
-          deliverables={[
-            "Stream structured logs from logs/chassis.log and supervised llama-server processes",
-            "Inspect startup diagnostics and runtime exit codes cleanly",
           ]}
         />
       ) : null}

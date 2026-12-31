@@ -28,7 +28,16 @@ const mockInfo = {
     used_bytes: 250 * 1024 ** 3,
   },
   gpus: [],
-  available_backends: ["cpu"],
+  devices: [
+    {
+      id: "Vulkan1",
+      name: "NVIDIA GeForce GTX 1650",
+      backend: "vulkan",
+      vram_total_mb: 4149,
+      vram_free_mb: 3558,
+    },
+  ],
+  available_backends: ["cpu", "vulkan"],
   hardware_detection_note: "Baseline metrics active.",
 };
 
@@ -51,12 +60,57 @@ const mockSettings = {
   persisted: {},
 };
 
+const mockModels = {
+  models: [
+    {
+      id: "model-1",
+      name: "Qwen3-4B-Q4_K_M",
+      provider: "local_filesystem",
+      repository: null,
+      filename: "Qwen3-4B-Q4_K_M.gguf",
+      local_path: "C:\\Models\\Qwen3-4B-Q4_K_M.gguf",
+      mmproj_path: null,
+      file_exists: true,
+      format: "GGUF",
+      quantization: "Q4_K_M",
+      architecture: null,
+      parameters: "4B",
+      context_length: null,
+      file_size_bytes: 2500000000,
+      license: null,
+      download_status: "completed",
+      created_at: "2026-12-31T00:00:00Z",
+      updated_at: "2026-12-31T00:00:00Z",
+    },
+  ],
+};
+
+const mockRuntimes = {
+  runtimes: [
+    {
+      id: "rt-1",
+      name: "llama.cpp",
+      type: "llama.cpp",
+      version: "1.2.0-dev",
+      build: "13709",
+      executable_path: "C:\\llama-server.exe",
+      status: "discovered",
+      managed: true,
+      available: true,
+      devices: mockInfo.devices,
+      backends: ["cpu", "vulkan"],
+      active_instance: null,
+      recent_instances: [],
+    },
+  ],
+};
+
 afterEach(() => {
   vi.restoreAllMocks();
 });
 
 describe("App", () => {
-  it("renders system overview and updates persisted settings", async () => {
+  it("renders system overview, models, runtimes, and updates persisted settings", async () => {
     const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const url = typeof input === "string" ? input : input.toString();
       if (url === "/api/v1/system/health") {
@@ -64,6 +118,12 @@ describe("App", () => {
       }
       if (url === "/api/v1/system/info") {
         return new Response(JSON.stringify(mockInfo), { status: 200 });
+      }
+      if (url === "/api/v1/models") {
+        return new Response(JSON.stringify(mockModels), { status: 200 });
+      }
+      if (url === "/api/v1/runtimes") {
+        return new Response(JSON.stringify(mockRuntimes), { status: 200 });
       }
       if (url === "/api/v1/settings" && (!init?.method || init.method === "GET")) {
         return new Response(JSON.stringify(mockSettings), { status: 200 });
@@ -84,6 +144,16 @@ describe("App", () => {
     });
     expect(screen.getByText("System Overview")).toBeInTheDocument();
     expect(screen.getByText("Localhost Only")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /^Models$/i }));
+    await waitFor(() => {
+      expect(screen.getByText("Qwen3-4B-Q4_K_M")).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /^Runtimes$/i }));
+    await waitFor(() => {
+      expect(screen.getByText("llama.cpp Installation")).toBeInTheDocument();
+    });
 
     fireEvent.click(screen.getByRole("button", { name: /Settings/i }));
     await waitFor(() => {

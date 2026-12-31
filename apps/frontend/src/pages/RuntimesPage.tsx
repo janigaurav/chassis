@@ -1,0 +1,446 @@
+import { useEffect, useState, type FormEvent } from "react";
+import {
+  detectRuntimes,
+  restartRuntime,
+  startRuntime,
+  stopRuntime,
+  testRuntimeCompletion,
+} from "../services/api";
+import type { ModelItem, RuntimeItem } from "../types/system";
+
+interface RuntimesPageProps {
+  runtimes: RuntimeItem[];
+  models: ModelItem[];
+  preselectedModelId: string | null;
+  onRefresh: () => void;
+  onOpenLogs: () => void;
+}
+
+export function RuntimesPage({
+  runtimes,
+  models,
+  preselectedModelId,
+  onRefresh,
+  onOpenLogs,
+}: RuntimesPageProps) {
+  const llama = runtimes.find((rt) => rt.type === "llama.cpp") ?? runtimes[0] ?? null;
+
+  const [selectedModelId, setSelectedModelId] = useState<string>("");
+  const [device, setDevice] = useState<string>("auto");
+  const [ctxSize, setCtxSize] = useState<string>("8192");
+  const [gpuLayers, setGpuLayers] = useState<string>("auto");
+  const [flashAttn, setFlashAttn] = useState<"auto" | "on" | "off">("auto");
+  const [cacheType, setCacheType] = useState<string>("q8_0");
+
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const [probePrompt, setProbePrompt] = useState("Reply with OK and a 1-line greeting.");
+  const [probeReply, setProbeReply] = useState<string | null>(null);
+  const [probing, setProbing] = useState(false);
+
+  useEffect(() => {
+    if (preselectedModelId) {
+      setSelectedModelId(preselectedModelId);
+    } else if (!selectedModelId && models.length > 0) {
+      setSelectedModelId(models[0].id);
+    }
+  }, [preselectedModelId, models, selectedModelId]);
+
+  const active = llama?.active_instance ?? null;
+
+  useEffect(() => {
+    if (!active || !llama) {
+      return;
+    }
+    if (active.status === "starting" || active.status === "loading") {
+      const timer = setInterval(() => {
+        onRefresh();
+      }, 1500);
+      return () => clearInterval(timer);
+    }
+  }, [active, llama, onRefresh]);
+
+  async function handleDetect() {
+    setError(null);
+    setNotice(null);
+    setBusy(true);
+    try {
+      await detectRuntimes();
+      setNotice("Runtime detection completed.");
+      onRefresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to detect runtimes.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleStart(event: FormEvent) {
+    event.preventDefault();
+    if (!llama) {
+      return;
+    }
+    if (!selectedModelId) {
+      setError("Select or import a GGUF model first.");
+      return;
+    }
+    setError(null);
+    setNotice(null);
+    setProbeReply(null);
+    setBusy(true);
+    try {
+      await startRuntime(llama.id, {
+        model_id: selectedModelId,
+        ctx_size: Number.parseInt(ctxSize, 10) || 8192,
+        n_gpu_layers: gpuLayers.trim() || "auto",
+        parallel: 1,
+        flash_attn: flashAttn,
+        cache_type_k: cacheType,
+        cache_type_v: cacheType,
+        device,
+      });
+      setNotice("llama-server launch initiated.");
+      onRefresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to start runtime.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleStop() {
+    if (!llama || !active) {
+      return;
+    }
+    setError(null);
+    setNotice(null);
+    setBusy(true);
+    try {
+      await stopRuntime(llama.id, active.id);
+      setNotice("Runtime stopped cleanly.");
+      onRefresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to stop runtime.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleRestart() {
+    if (!llama || !active) {
+      return;
+    }
+    setError(null);
+    setNotice(null);
+    setBusy(true);
+    try {
+      await restartRuntime(llama.id, active.id);
+      setNotice("Runtime restarting.");
+      onRefresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to restart runtime.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleProbe(event: FormEvent) {
+    event.preventDefault();
+    if (!llama || !probePrompt.trim()) {
+      return;
+    }
+    setError(null);
+    setProbeReply(null);
+    setProbing(true);
+    try {
+      const res = await testRuntimeCompletion(llama.id, probePrompt.trim(), 96);
+      setProbeReply(res.content || "(empty response)");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Completion probe failed.");
+    } finally {
+      setProbing(false);
+    }
+  }
+
+  return (
+    <div className="space-y-6">
+      <header className="border-b border-[#e2dfd7] pb-4 flex flex-wrap items-start justify-between gap-4">
+        <div>
+          <h1 className="text-xl font-semibold tracking-tight text-[#16181d]">Runtimes</h1>
+          <p className="mt-1 text-sm text-[#5a606b]">
+            Discover local inference binaries, start GGUF models, and monitor process readiness.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => void handleDetect()}
+          disabled={busy}
+          className="rounded border border-[#d6d2c9] bg-white px-3 py-1.5 text-sm font-medium text-[#16181d] hover:bg-[#f2f0ea]"
+        >
+          Re-detect runtimes
+        </button>
+      </header>
+
+      {error ? (
+        <div role="alert" className="rounded border border-[#e7c6c2] bg-[#fdf2f0] px-4 py-3 text-sm text-[#8a2318]">
+          {error}
+        </div>
+      ) : null}
+      {notice ? (
+        <div role="status" className="rounded border border-[#b9dfd6] bg-[#eef7f5] px-4 py-2.5 text-sm text-[#0f766e]">
+          {notice}
+        </div>
+      ) : null}
+
+      {!llama ? (
+        <p className="text-sm text-[#5a606b]">Loading runtime status...</p>
+      ) : (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          <section className="rounded border border-[#e2dfd7] bg-white p-5 space-y-4">
+            <div className="flex items-center justify-between">
+              <h2 className="text-sm font-semibold text-[#16181d]">llama.cpp Installation</h2>
+              <span
+                className={`rounded border px-2 py-0.5 font-mono text-xs ${
+                  llama.available
+                    ? "border-[#b9dfd6] bg-[#eef7f5] text-[#0f766e]"
+                    : "border-[#e7c6c2] bg-[#fdf2f0] text-[#9f2d20]"
+                }`}
+              >
+                {llama.available ? "Detected" : "Not Found"}
+              </span>
+            </div>
+
+            <dl className="space-y-2 text-sm">
+              <div className="flex justify-between gap-4 border-b border-[#f0ede6] pb-1.5">
+                <dt className="text-[#5a606b]">Version</dt>
+                <dd className="font-mono text-[#16181d]">
+                  {llama.version ?? "N/A"} {llama.build ? `(${llama.build})` : ""}
+                </dd>
+              </div>
+              <div className="flex justify-between gap-4 border-b border-[#f0ede6] pb-1.5">
+                <dt className="text-[#5a606b]">Executable</dt>
+                <dd className="font-mono text-xs text-right text-[#16181d] break-all">
+                  {llama.executable_path ?? "Not found on PATH"}
+                </dd>
+              </div>
+              <div className="flex justify-between gap-4">
+                <dt className="text-[#5a606b]">Backends</dt>
+                <dd className="font-mono text-xs text-[#16181d]">{llama.backends.join(", ")}</dd>
+              </div>
+            </dl>
+
+            <div className="border-t border-[#e2dfd7] pt-4 space-y-3">
+              <div className="flex items-center justify-between">
+                <h3 className="text-sm font-semibold text-[#16181d]">Active Instance</h3>
+                {active ? (
+                  <span className="rounded border border-[#d6d2c9] bg-[#f7f6f2] px-2 py-0.5 font-mono text-xs text-[#16181d]">
+                    {active.status}
+                  </span>
+                ) : null}
+              </div>
+
+              {active ? (
+                <div className="space-y-3">
+                  <dl className="space-y-1.5 text-xs">
+                    <div className="flex justify-between">
+                      <dt className="text-[#5a606b]">Model</dt>
+                      <dd className="font-mono text-[#16181d]">{active.model_name ?? active.model_id}</dd>
+                    </div>
+                    <div className="flex justify-between">
+                      <dt className="text-[#5a606b]">PID / Endpoint</dt>
+                      <dd className="font-mono text-[#16181d]">
+                        {active.pid} | {active.endpoint}
+                      </dd>
+                    </div>
+                  </dl>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() => onRefresh()}
+                      className="rounded border border-[#d6d2c9] bg-white px-3 py-1.5 text-xs font-medium text-[#16181d] hover:bg-[#f2f0ea]"
+                    >
+                      Check health
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void handleRestart()}
+                      className="rounded border border-[#d6d2c9] bg-white px-3 py-1.5 text-xs font-medium text-[#16181d] hover:bg-[#f2f0ea]"
+                    >
+                      Restart
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void handleStop()}
+                      className="rounded border border-[#e7c6c2] bg-[#fdf2f0] px-3 py-1.5 text-xs font-medium text-[#9f2d20] hover:bg-[#fae4e0]"
+                    >
+                      Stop
+                    </button>
+                    <button
+                      type="button"
+                      onClick={onOpenLogs}
+                      className="rounded border border-[#d6d2c9] bg-white px-3 py-1.5 text-xs font-medium text-[#424852] hover:bg-[#f2f0ea]"
+                    >
+                      View logs
+                    </button>
+                  </div>
+
+                  {active.status === "ready" ? (
+                    <form onSubmit={handleProbe} className="border-t border-[#f0ede6] pt-3 space-y-2">
+                      <label htmlFor="probe-prompt" className="block text-xs font-medium text-[#424852]">
+                        Quick Completion Check
+                      </label>
+                      <div className="flex gap-2">
+                        <input
+                          id="probe-prompt"
+                          type="text"
+                          value={probePrompt}
+                          onChange={(e) => setProbePrompt(e.target.value)}
+                          className="flex-1 rounded border border-[#d6d2c9] px-2.5 py-1.5 text-xs text-[#16181d]"
+                        />
+                        <button
+                          type="submit"
+                          disabled={probing}
+                          className="rounded bg-[#0f766e] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#0d625b] disabled:opacity-60"
+                        >
+                          {probing ? "Running..." : "Send"}
+                        </button>
+                      </div>
+                      {probeReply ? (
+                        <pre className="rounded border border-[#e2dfd7] bg-[#f7f6f2] p-2.5 text-xs whitespace-pre-wrap text-[#16181d]">
+                          {probeReply}
+                        </pre>
+                      ) : null}
+                    </form>
+                  ) : null}
+                </div>
+              ) : (
+                <p className="text-sm text-[#5a606b]">No active llama-server process.</p>
+              )}
+            </div>
+          </section>
+
+          <form
+            onSubmit={handleStart}
+            className="rounded border border-[#e2dfd7] bg-white p-5 space-y-4"
+          >
+            <h2 className="text-sm font-semibold text-[#16181d]">Launch GGUF Model</h2>
+
+            <div>
+              <label htmlFor="launch-model" className="block text-sm font-medium text-[#2d323b]">
+                Model
+              </label>
+              <select
+                id="launch-model"
+                value={selectedModelId}
+                onChange={(e) => setSelectedModelId(e.target.value)}
+                className="mt-1 w-full rounded border border-[#d6d2c9] bg-white px-3 py-2 text-sm text-[#16181d]"
+              >
+                {models.length === 0 ? (
+                  <option value="">No registered models (import on Models page)</option>
+                ) : null}
+                {models.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.name} {m.quantization ? `(${m.quantization})` : ""}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label htmlFor="launch-device" className="block text-sm font-medium text-[#2d323b]">
+                  Device
+                </label>
+                <select
+                  id="launch-device"
+                  value={device}
+                  onChange={(e) => setDevice(e.target.value)}
+                  className="mt-1 w-full rounded border border-[#d6d2c9] bg-white px-3 py-2 font-mono text-sm text-[#16181d]"
+                >
+                  <option value="auto">auto</option>
+                  {llama.devices.map((dev) => (
+                    <option key={dev.id} value={dev.id}>
+                      {dev.id}: {dev.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label htmlFor="launch-ctx" className="block text-sm font-medium text-[#2d323b]">
+                  Context Size
+                </label>
+                <input
+                  id="launch-ctx"
+                  type="number"
+                  min={256}
+                  max={1048576}
+                  value={ctxSize}
+                  onChange={(e) => setCtxSize(e.target.value)}
+                  className="mt-1 w-full rounded border border-[#d6d2c9] bg-white px-3 py-2 font-mono text-sm text-[#16181d]"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="launch-ngl" className="block text-sm font-medium text-[#2d323b]">
+                  GPU Layers (-ngl)
+                </label>
+                <input
+                  id="launch-ngl"
+                  type="text"
+                  value={gpuLayers}
+                  onChange={(e) => setGpuLayers(e.target.value)}
+                  className="mt-1 w-full rounded border border-[#d6d2c9] bg-white px-3 py-2 font-mono text-sm text-[#16181d]"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="launch-fa" className="block text-sm font-medium text-[#2d323b]">
+                  Flash Attention
+                </label>
+                <select
+                  id="launch-fa"
+                  value={flashAttn}
+                  onChange={(e) => setFlashAttn(e.target.value as "auto" | "on" | "off")}
+                  className="mt-1 w-full rounded border border-[#d6d2c9] bg-white px-3 py-2 font-mono text-sm text-[#16181d]"
+                >
+                  <option value="auto">auto</option>
+                  <option value="on">on</option>
+                  <option value="off">off</option>
+                </select>
+              </div>
+            </div>
+
+            <div>
+              <label htmlFor="launch-kv" className="block text-sm font-medium text-[#2d323b]">
+                KV Cache Type (K/V)
+              </label>
+              <select
+                id="launch-kv"
+                value={cacheType}
+                onChange={(e) => setCacheType(e.target.value)}
+                className="mt-1 w-full rounded border border-[#d6d2c9] bg-white px-3 py-2 font-mono text-sm text-[#16181d]"
+              >
+                <option value="q8_0">q8_0</option>
+                <option value="f16">f16</option>
+                <option value="q4_0">q4_0</option>
+              </select>
+            </div>
+
+            <button
+              type="submit"
+              disabled={busy || !llama.available || models.length === 0}
+              className="rounded bg-[#0f766e] px-4 py-2 text-sm font-medium text-white hover:bg-[#0d625b] disabled:opacity-50"
+            >
+              {busy ? "Starting..." : "Start llama-server"}
+            </button>
+          </form>
+        </div>
+      )}
+    </div>
+  );
+}

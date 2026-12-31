@@ -11,13 +11,13 @@ interface LayoutProps {
 
 const NAV_ITEMS: { id: NavSection; label: string; phase?: string }[] = [
   { id: "overview", label: "Overview" },
-  { id: "models", label: "Models", phase: "Phase 4" },
-  { id: "runtimes", label: "Runtimes", phase: "Phase 1" },
+  { id: "models", label: "Models" },
+  { id: "runtimes", label: "Runtimes" },
   { id: "integrations", label: "API & Integrations", phase: "Phase 2" },
   { id: "hardware", label: "Hardware" },
   { id: "monitoring", label: "Monitoring", phase: "Phase 5" },
   { id: "settings", label: "Settings" },
-  { id: "logs", label: "Logs", phase: "Phase 1" },
+  { id: "logs", label: "Logs" },
 ];
 
 function NavIcon({ id }: { id: NavSection }) {

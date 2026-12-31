@@ -4,12 +4,12 @@ from __future__ import annotations
 
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_config, get_db, get_started_at
 from app.core.config import ChassisConfig
-from app.services.system_service import get_system_health, get_system_info
+from app.services.system_service import get_system_health, get_system_info, read_control_plane_logs
 
 router = APIRouter(prefix="/system", tags=["system"])
 
@@ -28,3 +28,11 @@ def read_system_info(
     config: Annotated[ChassisConfig, Depends(get_config)],
 ) -> dict[str, Any]:
     return get_system_info(config=config)
+
+
+@router.get("/logs")
+def read_system_logs(
+    config: Annotated[ChassisConfig, Depends(get_config)],
+    lines: int = Query(default=100, ge=1, le=1000),
+) -> dict[str, Any]:
+    return read_control_plane_logs(config.logs_dir, lines=lines)

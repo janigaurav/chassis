@@ -22,6 +22,22 @@ export interface SystemHealth {
   };
 }
 
+export interface GpuDevice {
+  name: string;
+  vendor: string;
+  vram_total_mb: number | null;
+  vram_used_mb: number | null;
+  backend: string | null;
+}
+
+export interface LlamaDevice {
+  id: string;
+  name: string;
+  backend: string;
+  vram_total_mb: number | null;
+  vram_free_mb: number | null;
+}
+
 export interface SystemInfo {
   os: {
     system: string;
@@ -47,9 +63,69 @@ export interface SystemInfo {
     free_bytes: number;
     used_bytes: number;
   };
-  gpus: unknown[];
+  gpus: GpuDevice[];
+  devices?: LlamaDevice[];
   available_backends: string[];
   hardware_detection_note: string;
+}
+
+export interface ModelItem {
+  id: string;
+  name: string;
+  provider: string;
+  repository: string | null;
+  filename: string | null;
+  local_path: string | null;
+  mmproj_path: string | null;
+  file_exists: boolean;
+  format: string;
+  quantization: string | null;
+  architecture: string | null;
+  parameters: string | null;
+  context_length: number | null;
+  file_size_bytes: number | null;
+  license: string | null;
+  download_status: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface RuntimeInstanceItem {
+  id: string;
+  runtime_id: string;
+  model_id: string;
+  model_name: string | null;
+  pid: number | null;
+  port: number | null;
+  endpoint: string | null;
+  status: string;
+  config: Record<string, unknown>;
+  started_at: string | null;
+  last_health_check: string | null;
+  last_error: string | null;
+  log_path: string | null;
+}
+
+export interface RuntimeItem {
+  id: string;
+  name: string;
+  type: string;
+  version: string | null;
+  build: string | null;
+  executable_path: string | null;
+  status: string;
+  managed: boolean;
+  available: boolean;
+  devices: LlamaDevice[];
+  backends: string[];
+  active_instance: RuntimeInstanceItem | null;
+  recent_instances: RuntimeInstanceItem[];
+}
+
+export interface LogsResponse {
+  instance_id?: string;
+  log_path: string;
+  lines: string[];
 }
 
 export interface SettingsResponse {

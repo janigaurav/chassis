@@ -1,20 +1,21 @@
-"""System info, health checks, and settings persistence services."""
+"""System info, health checks, logs, and settings persistence services."""
 
 from __future__ import annotations
 
-import platform
-import shutil
+import subprocess
 import time
+from pathlib import Path
 from typing import Any
 
-import psutil
 from sqlalchemy import select, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app import __version__
 from app.core.config import ChassisConfig
+from app.hardware import detect_hardware_snapshot
 from app.models.setting import Setting
+from app.runtimes.llama_cpp import find_llama_server
 
 
 def check_database_health(db: Session) -> tuple[bool, str | None]:
@@ -55,50 +56,40 @@ def get_system_health(config: ChassisConfig, db: Session, started_at: float) -> 
     }
 
 
+def _query_llama_devices_output(config: ChassisConfig) -> str | None:
+    exe = find_llama_server(config.runtimes.llama_cpp.executable)
+    if exe is None:
+        return None
+    try:
+        completed = subprocess.run(
+            [str(exe), "--list-devices"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+        return f"{completed.stdout}\n{completed.stderr}"
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
 def get_system_info(config: ChassisConfig) -> dict[str, Any]:
-    """Collect best-effort baseline OS, CPU, RAM, and disk metrics."""
-    mem = psutil.virtual_memory()
-    models_dir = config.models_dir
-    disk_target = models_dir if models_dir.exists() else config.repo_root
-    disk = shutil.disk_usage(disk_target)
+    """Collect OS, CPU, RAM, disk, and GPU/backend hardware snapshot."""
+    llama_devices_output = _query_llama_devices_output(config)
+    return detect_hardware_snapshot(
+        models_dir=config.models_dir,
+        fallback_dir=config.repo_root,
+        llama_devices_output=llama_devices_output,
+    )
 
-    logical_cores = psutil.cpu_count(logical=True) or 1
-    physical_cores = psutil.cpu_count(logical=False) or logical_cores
 
-    processor = platform.processor().strip() or platform.machine() or "Unknown CPU"
-
-    return {
-        "os": {
-            "system": platform.system(),
-            "release": platform.release(),
-            "version": platform.version(),
-            "architecture": platform.machine(),
-        },
-        "cpu": {
-            "model": processor,
-            "physical_cores": physical_cores,
-            "logical_cores": logical_cores,
-            "usage_percent": psutil.cpu_percent(interval=None),
-        },
-        "memory": {
-            "total_bytes": mem.total,
-            "available_bytes": mem.available,
-            "used_bytes": mem.used,
-            "used_percent": mem.percent,
-        },
-        "disk": {
-            "path": str(models_dir),
-            "total_bytes": disk.total,
-            "free_bytes": disk.free,
-            "used_bytes": disk.used,
-        },
-        "gpus": [],
-        "available_backends": ["cpu"],
-        "hardware_detection_note": (
-            "Baseline CPU, RAM, and disk metrics active (Phase 0). "
-            "GPU and runtime backend probing arrives in Phase 1."
-        ),
-    }
+def read_control_plane_logs(logs_dir: Path, lines: int = 100) -> dict[str, Any]:
+    log_file = logs_dir / "chassis.log"
+    if not log_file.is_file():
+        return {"log_path": str(log_file), "lines": []}
+    clamped = max(1, min(lines, 1000))
+    content = log_file.read_text(encoding="utf-8", errors="replace").splitlines()
+    return {"log_path": str(log_file), "lines": content[-clamped:]}
 
 
 def get_persisted_settings(db: Session) -> dict[str, Any]:

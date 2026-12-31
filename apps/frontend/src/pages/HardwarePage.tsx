@@ -6,6 +6,9 @@ interface HardwarePageProps {
 }
 
 export function HardwarePage({ info }: HardwarePageProps) {
+  const devices = info?.devices ?? [];
+  const gpus = info?.gpus ?? [];
+
   return (
     <div className="space-y-6">
       <header className="border-b border-[#e2dfd7] pb-4">
@@ -53,14 +56,43 @@ export function HardwarePage({ info }: HardwarePageProps) {
             </article>
           </div>
 
-          <article className="rounded border border-[#e2dfd7] bg-white p-4">
+          <article className="rounded border border-[#e2dfd7] bg-white p-4 space-y-3">
             <p className="text-xs font-medium uppercase tracking-wider text-[#666d78]">
-              Available Backends
+              Available Backends & Devices
             </p>
-            <p className="mt-2 font-mono text-sm text-[#16181d]">
+            <p className="font-mono text-sm text-[#16181d]">
               {info.available_backends.join(", ")}
             </p>
-            <p className="mt-2 text-sm text-[#5a606b]">{info.hardware_detection_note}</p>
+
+            {devices.length > 0 ? (
+              <div className="divide-y divide-[#f0ede6] border-t border-[#f0ede6] pt-2">
+                {devices.map((dev) => (
+                  <div key={dev.id} className="py-2 flex items-center justify-between text-xs">
+                    <span className="font-medium text-[#16181d]">
+                      <span className="font-mono text-[#0f766e]">{dev.id}</span> {dev.name}
+                    </span>
+                    <span className="font-mono text-[#5a606b]">
+                      {dev.vram_free_mb !== null && dev.vram_total_mb !== null
+                        ? `${dev.vram_free_mb} / ${dev.vram_total_mb} MiB free`
+                        : dev.backend}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            ) : gpus.length > 0 ? (
+              <div className="divide-y divide-[#f0ede6] border-t border-[#f0ede6] pt-2">
+                {gpus.map((gpu) => (
+                  <div key={gpu.name} className="py-2 flex items-center justify-between text-xs">
+                    <span className="font-medium text-[#16181d]">{gpu.name}</span>
+                    <span className="font-mono text-[#5a606b]">
+                      {gpu.vram_total_mb ? `${gpu.vram_total_mb} MiB` : gpu.vendor}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            ) : null}
+
+            <p className="text-sm text-[#5a606b]">{info.hardware_detection_note}</p>
           </article>
         </div>
       )}

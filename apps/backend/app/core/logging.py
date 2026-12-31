@@ -54,3 +54,11 @@ def configure_logging(log_level: str, logs_dir: Path) -> logging.Logger:
     root_logger.addHandler(file_handler)
 
     return root_logger
+
+
+def close_logging() -> None:
+    """Close and detach handlers so log files are not held open after shutdown."""
+    root_logger = logging.getLogger("chassis")
+    for handler in list(root_logger.handlers):
+        root_logger.removeHandler(handler)
+        handler.close()
