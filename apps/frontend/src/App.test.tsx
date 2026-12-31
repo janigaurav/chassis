@@ -329,7 +329,7 @@ describe("App", () => {
       ],
     };
 
-    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const url = typeof input === "string" ? input : input.toString();
       if (url === "/api/v1/system/health") {
         return new Response(JSON.stringify(mockHealth), { status: 200 });
@@ -346,8 +346,16 @@ describe("App", () => {
       if (url === "/api/v1/runtimes") {
         return new Response(JSON.stringify(mockRuntimes), { status: 200 });
       }
-      if (url === "/api/v1/aliases") {
+      if (url === "/api/v1/aliases" && (!init?.method || init.method === "GET")) {
         return new Response(JSON.stringify(mixedAliases), { status: 200 });
+      }
+      if (url === "/api/v1/aliases/alias-1" && init?.method === "PUT") {
+        return new Response(
+          JSON.stringify({
+            alias: { ...mockAliases.aliases[0], fallback_alias: "colab-qwen" },
+          }),
+          { status: 200 },
+        );
       }
       if (url.startsWith("/api/v1/settings/api-key")) {
         return new Response(JSON.stringify(mockKeyMasked), { status: 200 });
@@ -377,5 +385,17 @@ describe("App", () => {
     expect(screen.queryByRole("button", { name: "Cline / Roo Code" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Claude Code" })).not.toBeInTheDocument();
     expect(screen.getByText("opencode.json")).toBeInTheDocument();
+
+    const fallbackSelect = screen.getByLabelText("Fallback alias for coding-fast");
+    fireEvent.change(fallbackSelect, { target: { value: "colab-qwen" } });
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/v1/aliases/alias-1",
+        expect.objectContaining({
+          method: "PUT",
+          body: JSON.stringify({ fallback_alias: "colab-qwen" }),
+        }),
+      );
+    });
   });
 });

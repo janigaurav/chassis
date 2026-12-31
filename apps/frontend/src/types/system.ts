@@ -191,6 +191,7 @@ export interface AliasItem {
   ready: boolean;
   enabled: boolean;
   priority: number;
+  fallback_alias?: string | null;
   created_at: string;
 }
 

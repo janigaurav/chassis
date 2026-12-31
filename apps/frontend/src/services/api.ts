@@ -319,6 +319,16 @@ export function deleteAlias(aliasId: string): Promise<{ deleted: boolean; id: st
   });
 }
 
+export function updateAlias(
+  aliasId: string,
+  payload: { fallback_alias?: string | null; enabled?: boolean; priority?: number },
+): Promise<{ alias: AliasItem }> {
+  return requestJson<{ alias: AliasItem }>(`/api/v1/aliases/${aliasId}`, {
+    method: "PUT",
+    body: JSON.stringify(payload),
+  });
+}
+
 export function activateAlias(aliasId: string): Promise<{ alias: AliasItem }> {
   return requestJson<{ alias: AliasItem }>(`/api/v1/aliases/${aliasId}/activate`, {
     method: "POST",

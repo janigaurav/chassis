@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.api.deps import get_db, get_runtime_manager
 from app.services.routing_service import (
+    _UNSET,
     AliasResolutionError,
     activate_alias,
     create_alias,
@@ -28,6 +29,7 @@ class CreateAliasRequest(BaseModel):
     runtime_instance_id: str | None = None
     enabled: bool = True
     priority: int = Field(default=100, ge=0, le=10000)
+    fallback_alias: str | None = Field(default=None, max_length=128)
 
 
 class UpdateAliasRequest(BaseModel):
@@ -36,6 +38,7 @@ class UpdateAliasRequest(BaseModel):
     runtime_instance_id: str | None = None
     enabled: bool | None = None
     priority: int | None = Field(default=None, ge=0, le=10000)
+    fallback_alias: str | None = Field(default=None, max_length=128)
 
 
 class ActivateAliasRequest(BaseModel):
@@ -66,6 +69,7 @@ def post_alias(
             runtime_instance_id=payload.runtime_instance_id,
             enabled=payload.enabled,
             priority=payload.priority,
+            fallback_alias=payload.fallback_alias,
         )
     except AliasResolutionError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
@@ -80,6 +84,9 @@ def put_alias(
     manager: Annotated[RuntimeManager, Depends(get_runtime_manager)],
 ) -> dict[str, Any]:
     try:
+        fallback_arg = (
+            payload.fallback_alias if "fallback_alias" in payload.model_fields_set else _UNSET
+        )
         item = update_alias(
             db,
             manager,
@@ -89,6 +96,7 @@ def put_alias(
             runtime_instance_id=payload.runtime_instance_id,
             enabled=payload.enabled,
             priority=payload.priority,
+            fallback_alias=fallback_arg,
         )
     except AliasResolutionError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc

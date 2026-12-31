@@ -28,6 +28,7 @@ from app.services.routing_service import (
     AliasResolutionError,
     list_aliases,
     resolve_alias_target,
+    resolve_fallback_target,
 )
 from app.services.runtime_service import RuntimeManager
 from app.services.system_service import check_database_health
@@ -358,6 +359,7 @@ def create_gateway_app(
             )
 
         target_backend = "none"
+        fallback_used: str | None = None
         try:
             target = resolve_alias_target(db, manager, requested_alias.strip())
             target_backend = target.backend_type
@@ -367,9 +369,32 @@ def create_gateway_app(
                 target_model_name=target.model_name,
             )
         except AliasResolutionError as exc:
-            record_metric(exc.status_code, target_backend, exc.code)
-            err_type = "invalid_request_error" if exc.status_code == 404 else "api_error"
-            return _error_response(exc.status_code, exc.message, exc.code, request_id, err_type)
+            if exc.status_code == 503:
+                fb_target = resolve_fallback_target(db, manager, requested_alias.strip())
+                if fb_target is not None:
+                    target = fb_target
+                    target_backend = target.backend_type
+                    fallback_used = target.alias
+                    try:
+                        sanitized, _notes = sanitize_chat_completion_payload(
+                            payload,
+                            backend_type=target.backend_type,
+                            target_model_name=target.model_name,
+                        )
+                    except GatewayRequestError as g_exc:
+                        record_metric(g_exc.status_code, target_backend, g_exc.code)
+                        return _error_response(
+                            g_exc.status_code, g_exc.message, g_exc.code, request_id
+                        )
+                else:
+                    record_metric(exc.status_code, target_backend, exc.code)
+                    return _error_response(
+                        exc.status_code, exc.message, exc.code, request_id, "api_error"
+                    )
+            else:
+                record_metric(exc.status_code, target_backend, exc.code)
+                err_type = "invalid_request_error" if exc.status_code == 404 else "api_error"
+                return _error_response(exc.status_code, exc.message, exc.code, request_id, err_type)
         except GatewayRequestError as exc:
             record_metric(exc.status_code, target_backend, exc.code)
             return _error_response(exc.status_code, exc.message, exc.code, request_id)
@@ -379,34 +404,77 @@ def create_gateway_app(
             {"Authorization": f"Bearer {target.api_key}"} if target.api_key else None
         )
 
+        def _response_headers() -> dict[str, str]:
+            hdrs = {"X-Request-ID": request_id}
+            if fallback_used:
+                hdrs["X-Chassis-Fallback"] = fallback_used
+            return hdrs
+
+        def _try_switch_to_fallback() -> bool:
+            nonlocal target, sanitized, upstream_url, upstream_headers, fallback_used
+            if fallback_used is not None:
+                return False
+            fb_target = resolve_fallback_target(db, manager, requested_alias.strip())
+            if fb_target is None:
+                return False
+            try:
+                fb_sanitized, _ = sanitize_chat_completion_payload(
+                    payload,
+                    backend_type=fb_target.backend_type,
+                    target_model_name=fb_target.model_name,
+                )
+            except GatewayRequestError:
+                return False
+            logger.warning(
+                "Pre-stream fallback (%s): %s -> %s",
+                request_id,
+                target.alias,
+                fb_target.alias,
+            )
+            target = fb_target
+            sanitized = fb_sanitized
+            upstream_url = f"{target.endpoint}/v1/chat/completions"
+            upstream_headers = (
+                {"Authorization": f"Bearer {target.api_key}"} if target.api_key else None
+            )
+            fallback_used = target.alias
+            return True
+
         if not is_stream:
             metrics.begin_request()
             try:
-                try:
-                    async with httpx.AsyncClient(timeout=120.0) as client:
-                        upstream_res = await client.post(
-                            upstream_url,
-                            json=sanitized,
-                            headers=upstream_headers,
+                upstream_res = None
+                while True:
+                    try:
+                        async with httpx.AsyncClient(timeout=120.0) as client:
+                            upstream_res = await client.post(
+                                upstream_url,
+                                json=sanitized,
+                                headers=upstream_headers,
+                            )
+                        break
+                    except httpx.TimeoutException:
+                        if _try_switch_to_fallback():
+                            continue
+                        record_metric(504, target.backend_type, "backend_timeout")
+                        return _error_response(
+                            504,
+                            "Inference backend timed out.",
+                            "backend_timeout",
+                            request_id,
+                            error_type="api_error",
                         )
-                except httpx.TimeoutException:
-                    record_metric(504, target.backend_type, "backend_timeout")
-                    return _error_response(
-                        504,
-                        "Inference backend timed out.",
-                        "backend_timeout",
-                        request_id,
-                        error_type="api_error",
-                    )
-                except httpx.RequestError:
-                    record_metric(503, target.backend_type, "runtime_unavailable")
-                    return _error_response(
-                        503,
-                        "Inference backend is unreachable.",
-                        "runtime_unavailable",
-                        request_id,
-                        error_type="api_error",
-                    )
+                    except httpx.RequestError:
+                        if _try_switch_to_fallback():
+                            continue
+                        record_metric(503, target.backend_type, "runtime_unavailable")
+                        return _error_response(
+                            503,
+                            "Inference backend is unreachable.",
+                            "runtime_unavailable",
+                            request_id,
+                            error_type="api_error",
+                        )
 
                 if upstream_res.status_code >= 400:
                     record_metric(upstream_res.status_code, target.backend_type, "backend_error")
@@ -432,7 +500,7 @@ def create_gateway_app(
                 c_toks: int | None = None
                 tps: float | None = None
                 if isinstance(body, dict):
-                    body["model"] = target.alias
+                    body["model"] = requested_alias.strip()
                     elapsed_ms_now = (time.monotonic() - started_mono) * 1000
                     p_toks, c_toks, tps = _extract_usage_and_tps(body, elapsed_ms_now)
                 record_metric(
@@ -442,44 +510,48 @@ def create_gateway_app(
                     completion_tokens=c_toks,
                     tokens_per_second=tps,
                 )
-                return JSONResponse(
-                    status_code=200, content=body, headers={"X-Request-ID": request_id}
-                )
+                return JSONResponse(status_code=200, content=body, headers=_response_headers())
             finally:
                 metrics.end_request()
 
         metrics.begin_request()
-        client = httpx.AsyncClient(timeout=180.0)
-        try:
-            upstream_cm = client.stream(
-                "POST",
-                upstream_url,
-                json=sanitized,
-                headers=upstream_headers,
-            )
-            upstream_stream = await upstream_cm.__aenter__()
-        except httpx.TimeoutException:
-            await client.aclose()
-            metrics.end_request()
-            record_metric(504, target.backend_type, "backend_timeout")
-            return _error_response(
-                504,
-                "Inference backend timed out before streaming.",
-                "backend_timeout",
-                request_id,
-                error_type="api_error",
-            )
-        except httpx.RequestError:
-            await client.aclose()
-            metrics.end_request()
-            record_metric(503, target.backend_type, "runtime_unavailable")
-            return _error_response(
-                503,
-                "Inference backend is unreachable.",
-                "runtime_unavailable",
-                request_id,
-                error_type="api_error",
-            )
+        while True:
+            client = httpx.AsyncClient(timeout=180.0)
+            try:
+                upstream_cm = client.stream(
+                    "POST",
+                    upstream_url,
+                    json=sanitized,
+                    headers=upstream_headers,
+                )
+                upstream_stream = await upstream_cm.__aenter__()
+                break
+            except httpx.TimeoutException:
+                await client.aclose()
+                if _try_switch_to_fallback():
+                    continue
+                metrics.end_request()
+                record_metric(504, target.backend_type, "backend_timeout")
+                return _error_response(
+                    504,
+                    "Inference backend timed out before streaming.",
+                    "backend_timeout",
+                    request_id,
+                    error_type="api_error",
+                )
+            except httpx.RequestError:
+                await client.aclose()
+                if _try_switch_to_fallback():
+                    continue
+                metrics.end_request()
+                record_metric(503, target.backend_type, "runtime_unavailable")
+                return _error_response(
+                    503,
+                    "Inference backend is unreachable.",
+                    "runtime_unavailable",
+                    request_id,
+                    error_type="api_error",
+                )
 
         if upstream_stream.status_code >= 400:
             raw_err = await upstream_stream.aread()
@@ -544,7 +616,7 @@ def create_gateway_app(
                             if tps is not None:
                                 stream_tps = tps
 
-                            chunk["model"] = target.alias
+                            chunk["model"] = requested_alias.strip()
                             encoded = json.dumps(chunk, separators=(",", ":"))
                             yield f"data: {encoded}\n\n".encode()
                         else:
@@ -586,7 +658,7 @@ def create_gateway_app(
             media_type="text/event-stream",
             headers={
                 "Cache-Control": "no-cache",
-                "X-Request-ID": request_id,
+                **_response_headers(),
             },
         )
 

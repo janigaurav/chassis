@@ -5,6 +5,7 @@ import {
   deleteAlias,
   fetchApiKeyInfo,
   rotateApiKey,
+  updateAlias,
 } from "../services/api";
 import type { AliasItem, ApiKeyInfo, ModelItem, RuntimeItem } from "../types/system";
 
@@ -134,6 +135,22 @@ export function IntegrationsPage({
       onRefresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to delete alias.");
+    }
+  }
+
+  async function handleFallbackChange(aliasId: string, fallbackAlias: string) {
+    setError(null);
+    setNotice(null);
+    try {
+      await updateAlias(aliasId, { fallback_alias: fallbackAlias || null });
+      setNotice(
+        fallbackAlias
+          ? `Updated pre-stream fallback to '${fallbackAlias}'.`
+          : "Cleared fallback alias.",
+      );
+      onRefresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to update fallback alias.");
     }
   }
 
@@ -371,9 +388,31 @@ export function IntegrationsPage({
                     >
                       {item.ready ? "ready" : item.runtime_status}
                     </span>
+                    {item.fallback_alias ? (
+                      <span className="rounded border border-[#d6d2c9] bg-[#faf9f6] px-2 py-0.5 font-mono text-[11px] text-[#5a606b]">
+                        fallback: {item.fallback_alias}
+                      </span>
+                    ) : null}
                   </div>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  {aliases.length > 1 ? (
+                    <select
+                      aria-label={`Fallback alias for ${item.alias}`}
+                      value={item.fallback_alias ?? ""}
+                      onChange={(e) => void handleFallbackChange(item.id, e.target.value)}
+                      className="rounded border border-[#d6d2c9] bg-white px-2 py-1.5 font-mono text-xs text-[#424852] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#0f766e]"
+                    >
+                      <option value="">No fallback</option>
+                      {aliases
+                        .filter((candidate) => candidate.id !== item.id)
+                        .map((candidate) => (
+                          <option key={candidate.id} value={candidate.alias}>
+                            Fallback: {candidate.alias}
+                          </option>
+                        ))}
+                    </select>
+                  ) : null}
                   <button
                     type="button"
                     disabled={busy}

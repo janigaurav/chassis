@@ -14,11 +14,14 @@ from app.core.exceptions import ChassisError
 from app.models.alias import ModelAlias
 from app.models.model import Model
 from app.models.runtime import Runtime, RuntimeInstance
+from app.models.setting import Setting
 from app.runtimes.base import RuntimeState
 from app.runtimes.remote_openai import REMOTE_RUNTIME_TYPE
 from app.services.runtime_service import RuntimeManager, StartRuntimeParams
 
 _ALIAS_NAME_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$")
+_FALLBACK_SETTING_PREFIX = "alias_fallback."
+_UNSET: Any = object()
 
 
 class AliasResolutionError(ChassisError):
@@ -57,12 +60,67 @@ def _validate_alias_name(alias: str) -> str:
     return cleaned
 
 
+def _fallback_key(alias_id: str) -> str:
+    return f"{_FALLBACK_SETTING_PREFIX}{alias_id}"
+
+
+def get_alias_fallback(db: Session, alias_id: str) -> str | None:
+    row = db.get(Setting, _fallback_key(alias_id))
+    if row is None or not isinstance(row.value_json, str):
+        return None
+    cleaned = row.value_json.strip()
+    return cleaned or None
+
+
+def _validate_and_normalize_fallback(
+    db: Session,
+    owner_alias: str,
+    fallback_alias: str | None,
+) -> str | None:
+    if fallback_alias is None:
+        return None
+    cleaned = fallback_alias.strip()
+    if not cleaned:
+        return None
+    _validate_alias_name(cleaned)
+    if cleaned == owner_alias:
+        raise AliasResolutionError(
+            "An alias cannot fall back to itself.",
+            code="invalid_fallback",
+            status_code=400,
+        )
+    target = db.execute(
+        select(ModelAlias).where(ModelAlias.alias == cleaned)
+    ).scalar_one_or_none()
+    if target is None:
+        raise AliasResolutionError(
+            f"Fallback alias '{cleaned}' not found.",
+            code="fallback_not_found",
+            status_code=404,
+        )
+    return cleaned
+
+
+def _set_alias_fallback(db: Session, alias_id: str, fallback_alias: str | None) -> None:
+    key = _fallback_key(alias_id)
+    existing = db.get(Setting, key)
+    if fallback_alias is None:
+        if existing is not None:
+            db.delete(existing)
+        return
+    if existing is None:
+        db.add(Setting(key=key, value_json=fallback_alias))
+    else:
+        existing.value_json = fallback_alias
+
+
 def _serialize_alias(
     row: ModelAlias,
     model: Model | None,
     instance: RuntimeInstance | None,
     runtime: Runtime | None,
     endpoint: str | None,
+    fallback_alias: str | None = None,
 ) -> dict[str, Any]:
     return {
         "id": row.id,
@@ -76,6 +134,7 @@ def _serialize_alias(
         "ready": bool(instance and instance.status == RuntimeState.READY.value and endpoint),
         "enabled": row.enabled,
         "priority": row.priority,
+        "fallback_alias": fallback_alias,
         "created_at": row.created_at.isoformat(),
     }
 
@@ -90,6 +149,15 @@ def list_aliases(db: Session, runtime_manager: RuntimeManager) -> list[dict[str,
     models_by_id = {m.id: m for m in db.execute(select(Model)).scalars().all()}
     runtimes_by_id = {r.id: r for r in db.execute(select(Runtime)).scalars().all()}
     instances_by_id = {i.id: i for i in db.execute(select(RuntimeInstance)).scalars().all()}
+    fb_settings = db.execute(
+        select(Setting).where(Setting.key.startswith(_FALLBACK_SETTING_PREFIX))
+    ).scalars().all()
+    fallbacks_by_id: dict[str, str] = {}
+    for setting in fb_settings:
+        if isinstance(setting.value_json, str) and setting.value_json.strip():
+            fallbacks_by_id[setting.key[len(_FALLBACK_SETTING_PREFIX) :]] = (
+                setting.value_json.strip()
+            )
 
     items: list[dict[str, Any]] = []
     for row in rows:
@@ -112,7 +180,16 @@ def list_aliases(db: Session, runtime_manager: RuntimeManager) -> list[dict[str,
 
         runtime = runtimes_by_id.get(instance.runtime_id) if instance else None
         endpoint = runtime_manager.get_instance_endpoint(db, instance) if instance else None
-        items.append(_serialize_alias(row, model, instance, runtime, endpoint))
+        items.append(
+            _serialize_alias(
+                row,
+                model,
+                instance,
+                runtime,
+                endpoint,
+                fallback_alias=fallbacks_by_id.get(row.id),
+            )
+        )
     return items
 
 
@@ -124,6 +201,7 @@ def create_alias(
     runtime_instance_id: str | None = None,
     enabled: bool = True,
     priority: int = 100,
+    fallback_alias: str | None = None,
 ) -> dict[str, Any]:
     cleaned_alias = _validate_alias_name(alias)
     existing = db.execute(
@@ -153,6 +231,8 @@ def create_alias(
                 status_code=404,
             )
 
+    normalized_fallback = _validate_and_normalize_fallback(db, cleaned_alias, fallback_alias)
+
     row = ModelAlias(
         alias=cleaned_alias,
         model_id=model.id,
@@ -161,6 +241,9 @@ def create_alias(
         priority=priority,
     )
     db.add(row)
+    db.flush()
+    if normalized_fallback is not None:
+        _set_alias_fallback(db, row.id, normalized_fallback)
     db.commit()
     db.refresh(row)
 
@@ -179,6 +262,7 @@ def update_alias(
     runtime_instance_id: str | None = None,
     enabled: bool | None = None,
     priority: int | None = None,
+    fallback_alias: Any = _UNSET,
 ) -> dict[str, Any]:
     row = db.get(ModelAlias, alias_id)
     if row is None:
@@ -188,6 +272,7 @@ def update_alias(
             status_code=404,
         )
 
+    old_alias_name = row.alias
     if alias is not None:
         cleaned = _validate_alias_name(alias)
         conflict = db.execute(
@@ -228,6 +313,26 @@ def update_alias(
     if priority is not None:
         row.priority = priority
 
+    if fallback_alias is not _UNSET:
+        normalized_fallback = _validate_and_normalize_fallback(db, row.alias, fallback_alias)
+        _set_alias_fallback(db, row.id, normalized_fallback)
+    elif row.alias != old_alias_name:
+        current_fb = get_alias_fallback(db, row.id)
+        if current_fb == row.alias:
+            raise AliasResolutionError(
+                "An alias cannot fall back to itself.",
+                code="invalid_fallback",
+                status_code=400,
+            )
+
+    if row.alias != old_alias_name:
+        fb_settings = db.execute(
+            select(Setting).where(Setting.key.startswith(_FALLBACK_SETTING_PREFIX))
+        ).scalars().all()
+        for setting in fb_settings:
+            if setting.value_json == old_alias_name:
+                setting.value_json = row.alias
+
     db.commit()
     db.refresh(row)
 
@@ -241,6 +346,14 @@ def delete_alias(db: Session, alias_id: str) -> bool:
     row = db.get(ModelAlias, alias_id)
     if row is None:
         return False
+    deleted_name = row.alias
+    _set_alias_fallback(db, row.id, None)
+    fb_settings = db.execute(
+        select(Setting).where(Setting.key.startswith(_FALLBACK_SETTING_PREFIX))
+    ).scalars().all()
+    for setting in fb_settings:
+        if setting.value_json == deleted_name:
+            db.delete(setting)
     db.delete(row)
     db.commit()
     return True
@@ -442,3 +555,23 @@ def resolve_alias_target(
         instance_id=instance.id,
         api_key=runtime_manager.get_instance_auth_token(db, instance),
     )
+
+
+def resolve_fallback_target(
+    db: Session,
+    runtime_manager: RuntimeManager,
+    requested_alias: str,
+) -> ResolvedAliasTarget | None:
+    """Resolve a configured single-hop fallback target for an alias if ready."""
+    row = db.execute(
+        select(ModelAlias).where(ModelAlias.alias == requested_alias)
+    ).scalar_one_or_none()
+    if row is None:
+        return None
+    fallback_name = get_alias_fallback(db, row.id)
+    if not fallback_name or fallback_name == requested_alias:
+        return None
+    try:
+        return resolve_alias_target(db, runtime_manager, fallback_name)
+    except AliasResolutionError:
+        return None
