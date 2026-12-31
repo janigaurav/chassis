@@ -79,6 +79,7 @@ export function MonitoringPage() {
   const [metrics, setMetrics] = useState<SystemMetrics | null>(null);
   const [loading, setLoading] = useState(false);
   const [autoRefresh, setAutoRefresh] = useState(false);
+  const [showHostResources, setShowHostResources] = useState(false);
   const [lastUpdated, setLastUpdated] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -112,6 +113,15 @@ export function MonitoringPage() {
 
   const summary = metrics?.summary ?? null;
   const host = metrics?.host ?? null;
+  const hasLocalActive = Boolean(
+    metrics?.runtimes.some(
+      (rt) =>
+        rt.type === "llama.cpp" &&
+        rt.model_name !== null &&
+        ["starting", "loading", "ready", "unhealthy"].includes(rt.status),
+    ),
+  );
+  const showHostCard = hasLocalActive || showHostResources;
 
   return (
     <div className="space-y-6">
@@ -225,17 +235,34 @@ export function MonitoringPage() {
           </section>
 
           <section className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-            <article className="lg:col-span-2 rounded border border-[#e2dfd7] bg-white p-5 space-y-3">
-              <div className="flex items-center justify-between gap-2">
+            <article
+              className={`${
+                showHostCard ? "lg:col-span-2" : "lg:col-span-3"
+              } rounded border border-[#e2dfd7] bg-white p-5 space-y-3`}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <h2 className="text-sm font-semibold text-[#16181d]">Recent Request Latency</h2>
-                <span className="font-mono text-xs text-[#5a606b]">
-                  Uptime {formatUptime(metrics.uptime_seconds)}
-                </span>
+                <div className="flex items-center gap-3">
+                  <span className="font-mono text-xs text-[#5a606b]">
+                    Uptime {formatUptime(metrics.uptime_seconds)}
+                  </span>
+                  {!hasLocalActive ? (
+                    <button
+                      type="button"
+                      aria-expanded={showHostCard}
+                      onClick={() => setShowHostResources((prev) => !prev)}
+                      className="rounded border border-[#d6d2c9] bg-white px-2.5 py-1 text-xs font-medium text-[#16181d] hover:bg-[#f2f0ea] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#0f766e]"
+                    >
+                      {showHostResources ? "Hide local resources" : "Show local resources"}
+                    </button>
+                  ) : null}
+                </div>
               </div>
               <LatencyBars requests={metrics.requests} />
             </article>
 
-            <article className="rounded border border-[#e2dfd7] bg-white p-5 space-y-4">
+            {showHostCard ? (
+              <article className="rounded border border-[#e2dfd7] bg-white p-5 space-y-4">
               <h2 className="text-sm font-semibold text-[#16181d]">Host Resources</h2>
               <div className="space-y-3 text-xs">
                 <div className="space-y-1">
@@ -298,6 +325,7 @@ export function MonitoringPage() {
                 })}
               </div>
             </article>
+            ) : null}
           </section>
 
           <section className="grid grid-cols-1 lg:grid-cols-2 gap-6">

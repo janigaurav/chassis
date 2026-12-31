@@ -95,6 +95,8 @@ describe("MonitoringPage", () => {
     });
     expect(screen.getByText("33.3%")).toBeInTheDocument();
     expect(screen.getAllByText("colab-qwen").length).toBeGreaterThanOrEqual(2);
+    expect(screen.queryByText("NVIDIA GeForce GTX 1650")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Show local resources" }));
     expect(screen.getByText("NVIDIA GeForce GTX 1650")).toBeInTheDocument();
     expect(screen.getByRole("img", { name: "Recent gateway request latency chart" })).toBeInTheDocument();
     expect(screen.getByText("150/90")).toBeInTheDocument();

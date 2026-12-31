@@ -26,8 +26,12 @@ export function OverviewPage({
   onRefresh,
 }: OverviewPageProps) {
   const [justRefreshed, setJustRefreshed] = useState(false);
+  const [showLocalHardware, setShowLocalHardware] = useState(false);
   const llama = runtimes.find((rt) => rt.type === "llama.cpp") ?? null;
   const active = llama?.active_instance ?? null;
+  const remoteActive =
+    runtimes.find((rt) => rt.type === "remote_openai" && rt.active_instance) ?? null;
+  const hardwareVisible = Boolean(active) || showLocalHardware;
 
   async function handleRefresh() {
     setJustRefreshed(false);
@@ -89,10 +93,20 @@ export function OverviewPage({
             Active Runtime
           </p>
           <p className="mt-2 text-lg font-semibold text-[#16181d]">
-            {active ? `${llama?.name} (${active.status})` : llama?.available ? "Idle" : "Unavailable"}
+            {active
+              ? `${llama?.name} (${active.status})`
+              : remoteActive?.active_instance
+                ? `${remoteActive.name} (${remoteActive.active_instance.status})`
+                : llama?.available
+                  ? "Idle"
+                  : "Unavailable"}
           </p>
           <p className="mt-1 truncate font-mono text-xs text-[#5a606b]">
-            {active ? active.model_name ?? active.endpoint : llama?.version ?? "No binary detected"}
+            {active
+              ? active.model_name ?? active.endpoint
+              : remoteActive?.active_instance
+                ? remoteActive.active_instance.model_name ?? remoteActive.endpoint
+                : llama?.version ?? "No binary detected"}
           </p>
         </article>
 
@@ -123,37 +137,87 @@ export function OverviewPage({
 
       <section className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         <article className="rounded border border-[#e2dfd7] bg-white p-5">
-          <h2 className="text-sm font-semibold text-[#16181d]">Host Hardware Baseline</h2>
-          {info ? (
-            <dl className="mt-4 space-y-3 text-sm">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-sm font-semibold text-[#16181d]">
+              {active
+                ? "Host Hardware Baseline"
+                : remoteActive?.active_instance
+                  ? "Active Remote Endpoint"
+                  : "Local Hardware"}
+            </h2>
+            {!active ? (
+              <button
+                type="button"
+                aria-expanded={hardwareVisible}
+                onClick={() => setShowLocalHardware((prev) => !prev)}
+                className="rounded border border-[#d6d2c9] bg-white px-2.5 py-1 text-xs font-medium text-[#16181d] hover:bg-[#f2f0ea] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#0f766e]"
+              >
+                {showLocalHardware ? "Hide local hardware" : "Show local hardware"}
+              </button>
+            ) : null}
+          </div>
+
+          {!active && remoteActive?.active_instance ? (
+            <dl className="mt-3 space-y-2 text-sm">
               <div className="flex justify-between gap-4 border-b border-[#f0ede6] pb-2">
-                <dt className="text-[#5a606b]">Operating System</dt>
-                <dd className="font-mono text-right text-[#16181d]">
-                  {info.os.system} {info.os.release} ({info.os.architecture})
-                </dd>
+                <dt className="text-[#5a606b]">Runtime</dt>
+                <dd className="font-mono text-right text-[#16181d]">{remoteActive.name}</dd>
               </div>
               <div className="flex justify-between gap-4 border-b border-[#f0ede6] pb-2">
-                <dt className="text-[#5a606b]">Processor</dt>
-                <dd className="font-mono text-right text-[#16181d]">
-                  {info.cpu.logical_cores} logical / {info.cpu.physical_cores} physical cores
-                </dd>
-              </div>
-              <div className="flex justify-between gap-4 border-b border-[#f0ede6] pb-2">
-                <dt className="text-[#5a606b]">System Memory</dt>
-                <dd className="font-mono text-right text-[#16181d]">
-                  {formatBytes(info.memory.available_bytes)} free / {formatBytes(info.memory.total_bytes)}
+                <dt className="text-[#5a606b]">Endpoint</dt>
+                <dd className="truncate font-mono text-xs text-right text-[#16181d]">
+                  {remoteActive.active_instance.endpoint ?? remoteActive.endpoint}
                 </dd>
               </div>
               <div className="flex justify-between gap-4">
-                <dt className="text-[#5a606b]">Backends</dt>
-                <dd className="font-mono text-right text-[#16181d]">
-                  {info.available_backends.join(", ")}
+                <dt className="text-[#5a606b]">Status</dt>
+                <dd className="font-mono text-right text-[#0f766e]">
+                  {remoteActive.active_instance.status}
                 </dd>
               </div>
             </dl>
-          ) : (
-            <p className="mt-3 text-sm text-[#5a606b]">Loading host hardware information...</p>
-          )}
+          ) : !active && !showLocalHardware ? (
+            <p className="mt-3 text-sm text-[#5a606b]">
+              Local CPU, RAM, and GPU stats are hidden while no local llama.cpp model is active.
+            </p>
+          ) : null}
+
+          {hardwareVisible ? (
+            info ? (
+              <dl
+                className={`space-y-3 text-sm ${
+                  !active && remoteActive?.active_instance ? "mt-4 border-t border-[#f0ede6] pt-4" : "mt-4"
+                }`}
+              >
+                <div className="flex justify-between gap-4 border-b border-[#f0ede6] pb-2">
+                  <dt className="text-[#5a606b]">Operating System</dt>
+                  <dd className="font-mono text-right text-[#16181d]">
+                    {info.os.system} {info.os.release} ({info.os.architecture})
+                  </dd>
+                </div>
+                <div className="flex justify-between gap-4 border-b border-[#f0ede6] pb-2">
+                  <dt className="text-[#5a606b]">Processor</dt>
+                  <dd className="font-mono text-right text-[#16181d]">
+                    {info.cpu.logical_cores} logical / {info.cpu.physical_cores} physical cores
+                  </dd>
+                </div>
+                <div className="flex justify-between gap-4 border-b border-[#f0ede6] pb-2">
+                  <dt className="text-[#5a606b]">System Memory</dt>
+                  <dd className="font-mono text-right text-[#16181d]">
+                    {formatBytes(info.memory.available_bytes)} free / {formatBytes(info.memory.total_bytes)}
+                  </dd>
+                </div>
+                <div className="flex justify-between gap-4">
+                  <dt className="text-[#5a606b]">Backends</dt>
+                  <dd className="font-mono text-right text-[#16181d]">
+                    {info.available_backends.join(", ")}
+                  </dd>
+                </div>
+              </dl>
+            ) : (
+              <p className="mt-3 text-sm text-[#5a606b]">Loading host hardware information...</p>
+            )
+          ) : null}
         </article>
 
         <article className="rounded border border-[#e2dfd7] bg-white p-5">
