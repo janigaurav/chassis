@@ -63,6 +63,7 @@ class StopRuntimeRequest(BaseModel):
 
 class GenerateColabNotebookRequest(BaseModel):
     source_type: Literal["hf_repo", "gguf_url"]
+    target: Literal["colab", "kaggle"] = "colab"
     hf_repo: str | None = Field(default=None, max_length=200)
     hf_quant: str | None = Field(default=None, max_length=32)
     gguf_url: str | None = Field(default=None, max_length=1000)
@@ -148,6 +149,7 @@ def generate_colab_notebook(payload: GenerateColabNotebookRequest) -> dict[str, 
     try:
         return build_colab_notebook(
             source_type=payload.source_type,
+            target=payload.target,
             hf_repo=payload.hf_repo,
             hf_quant=payload.hf_quant,
             gguf_url=payload.gguf_url,

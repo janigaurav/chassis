@@ -4,6 +4,7 @@ import {
   type ColabNotebookResponse,
   type ColabSourceType,
   type GenerateColabNotebookPayload,
+  type NotebookTarget,
 } from "../services/api";
 
 export interface GeneratedColabNotebook {
@@ -46,6 +47,7 @@ function downloadNotebookFile(filename: string, contents: string) {
 }
 
 export function ColabNotebookSection({ onGenerated }: ColabNotebookSectionProps) {
+  const [target, setTarget] = useState<NotebookTarget>("colab");
   const [sourceType, setSourceType] = useState<ColabSourceType>("hf_repo");
   const [presetId, setPresetId] = useState<T4PresetId>(T4_PRESETS[0].id);
   const [hfRepo, setHfRepo] = useState<string>(T4_PRESETS[0].hfRepo);
@@ -94,6 +96,7 @@ export function ColabNotebookSection({ onGenerated }: ColabNotebookSectionProps)
     try {
       const payload: GenerateColabNotebookPayload = {
         source_type: sourceType,
+        ...(target !== "colab" ? { target } : {}),
         ctx_size: Number.parseInt(ctxSize, 10) || 8192,
         parallel: Number.parseInt(parallel, 10) || 2,
         max_session_minutes:
@@ -137,27 +140,67 @@ export function ColabNotebookSection({ onGenerated }: ColabNotebookSectionProps)
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <div className="flex flex-wrap items-center gap-2">
-            <h2 className="text-sm font-semibold text-[#16181d]">Google Colab Free GPU</h2>
+            <h2 className="text-sm font-semibold text-[#16181d]">
+              {target === "kaggle" ? "Kaggle Free GPU" : "Google Colab Free GPU"}
+            </h2>
             <span className="rounded border border-[#d6d2c9] bg-[#f7f6f2] px-2 py-0.5 font-mono text-[11px] font-medium text-[#5a606b]">
               Experimental
             </span>
           </div>
           <p className="mt-1 text-sm text-[#5a606b]">
-            Experimental, user-launched worker bundle. Generates a one-cell Colab notebook that
-            installs llama.cpp, downloads a GGUF model, starts llama-server with an API key, opens
-            a free Cloudflare Quick Tunnel, and prints the endpoint to paste below. Free Colab
-            runtimes can be reclaimed without warning and carry ToS restrictions on web-service
-            hosting; use only for personal interactive work.
+            {target === "kaggle"
+              ? "Experimental, user-launched Kaggle worker bundle. Reuses the same llama.cpp + Cloudflare Quick Tunnel script with /kaggle/working storage. Kaggle warns against running persistent LLM serving APIs on free notebooks; use only at your own risk for personal experiments."
+              : "Experimental, user-launched worker bundle. Generates a one-cell Colab notebook that installs llama.cpp, downloads a GGUF model, starts llama-server with an API key, opens a free Cloudflare Quick Tunnel, and prints the endpoint to paste below. Free Colab runtimes can be reclaimed without warning and carry ToS restrictions on web-service hosting; use only for personal interactive work."}
           </p>
         </div>
-        <a
-          href="https://colab.research.google.com/#create=true"
-          target="_blank"
-          rel="noreferrer"
-          className="shrink-0 rounded border border-[#d6d2c9] bg-white px-3 py-1.5 text-xs font-medium text-[#16181d] hover:bg-[#f2f0ea]"
-        >
-          Open Google Colab
-        </a>
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <div
+            role="group"
+            aria-label="Notebook platform"
+            className="inline-flex rounded border border-[#d6d2c9] bg-[#f7f6f2] p-0.5"
+          >
+            <button
+              type="button"
+              onClick={() => {
+                setTarget("colab");
+                setError(null);
+              }}
+              className={`rounded px-2.5 py-1 text-xs font-medium ${
+                target === "colab"
+                  ? "bg-white text-[#16181d] border border-[#d6d2c9]"
+                  : "text-[#5a606b] hover:text-[#16181d]"
+              }`}
+            >
+              Google Colab
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setTarget("kaggle");
+                setError(null);
+              }}
+              className={`rounded px-2.5 py-1 text-xs font-medium ${
+                target === "kaggle"
+                  ? "bg-white text-[#16181d] border border-[#d6d2c9]"
+                  : "text-[#5a606b] hover:text-[#16181d]"
+              }`}
+            >
+              Kaggle
+            </button>
+          </div>
+          <a
+            href={
+              target === "kaggle"
+                ? "https://www.kaggle.com/code"
+                : "https://colab.research.google.com/#create=true"
+            }
+            target="_blank"
+            rel="noreferrer"
+            className="shrink-0 rounded border border-[#d6d2c9] bg-white px-3 py-1.5 text-xs font-medium text-[#16181d] hover:bg-[#f2f0ea]"
+          >
+            {target === "kaggle" ? "Open Kaggle" : "Open Google Colab"}
+          </a>
+        </div>
       </div>
 
       <div className="rounded border border-[#cfe0dc] bg-[#f4f9f7] px-4 py-3 text-xs text-[#2d4a44] space-y-1.5">
@@ -178,11 +221,9 @@ export function ColabNotebookSection({ onGenerated }: ColabNotebookSectionProps)
       </div>
 
       <div className="rounded border border-[#ead9b5] bg-[#fdf7e8] px-3 py-2 text-xs text-[#8a5a12]">
-        Free Colab caveats: sessions can disconnect or be reclaimed without warning, and GPU
-        assignment/hours are not guaranteed. Google's Colab FAQ restricts remote-control and
-        web-service use on free managed runtimes without compute units; use this for personal
-        interactive work and stop the cell when done. Traffic passes through a public Cloudflare
-        Quick Tunnel protected by the generated API key.
+        {target === "kaggle"
+          ? "Kaggle policy warning: Kaggle documents free GPU access (T4 x2 / P100) for notebook workloads and has warned against running persistent LLM serving APIs on free notebooks. Sessions can stop without notice and account restrictions are possible. Enable Settings > Accelerator (GPU) and Internet in the Kaggle editor before running."
+          : "Free Colab caveats: sessions can disconnect or be reclaimed without warning, and GPU assignment/hours are not guaranteed. Google's Colab FAQ restricts remote-control and web-service use on free managed runtimes without compute units; use this for personal interactive work and stop the cell when done. Traffic passes through a public Cloudflare Quick Tunnel protected by the generated API key."}
       </div>
 
       {error ? (
@@ -463,7 +504,11 @@ export function ColabNotebookSection({ onGenerated }: ColabNotebookSectionProps)
           disabled={busy}
           className="rounded bg-[#0f766e] px-4 py-2 text-sm font-medium text-white hover:bg-[#0d625b] disabled:opacity-60"
         >
-          {busy ? "Generating..." : "Generate Colab notebook"}
+          {busy
+            ? "Generating..."
+            : target === "kaggle"
+              ? "Generate Kaggle notebook"
+              : "Generate Colab notebook"}
         </button>
       </form>
     </section>

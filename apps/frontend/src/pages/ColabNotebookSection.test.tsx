@@ -294,4 +294,32 @@ describe("ColabNotebookSection", () => {
       });
     });
   });
+
+  it("switches to Kaggle mode, shows policy warning, and generates a Kaggle notebook", async () => {
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      jsonResponse({
+        ...notebookResponse,
+        target: "kaggle",
+        filename: "chassis-kaggle-my-model.ipynb",
+        api_key: "kaggle_generated_key",
+      }),
+    );
+    const onGenerated = vi.fn();
+
+    render(<ColabNotebookSection onGenerated={onGenerated} />);
+    fireEvent.click(screen.getByRole("button", { name: "Kaggle" }));
+
+    expect(screen.getByText("Kaggle Free GPU")).toBeInTheDocument();
+    expect(screen.getByText(/Kaggle policy warning:/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Generate Kaggle notebook" }));
+
+    await waitFor(() => {
+      expect(onGenerated).toHaveBeenCalledWith({
+        apiKey: "kaggle_generated_key",
+        modelName: "my-model",
+      });
+    });
+    const body = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body));
+    expect(body.target).toBe("kaggle");
+  });
 });

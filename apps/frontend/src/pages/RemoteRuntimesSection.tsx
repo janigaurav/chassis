@@ -67,6 +67,7 @@ export function RemoteRuntimesSection({
   const [name, setName] = useState("Colab GPU");
   const [endpoint, setEndpoint] = useState("");
   const [apiKey, setApiKey] = useState("");
+  const [presetHint, setPresetHint] = useState<string | null>(null);
   const [editingRuntimeId, setEditingRuntimeId] = useState<string | null>(null);
   const [removeStoredKey, setRemoveStoredKey] = useState(false);
   const [busyKey, setBusyKey] = useState<string | null>(null);
@@ -92,8 +93,30 @@ export function RemoteRuntimesSection({
     setName("Colab GPU");
     setEndpoint("");
     setApiKey("");
+    setPresetHint(null);
     setEditingRuntimeId(null);
     setRemoveStoredKey(false);
+  }
+
+  function applyQuickPreset(preset: "tunnel" | "huggingface") {
+    setError(null);
+    setNotice(null);
+    setEditingRuntimeId(null);
+    setRemoveStoredKey(false);
+    if (preset === "huggingface") {
+      setName("Hugging Face Router");
+      setEndpoint("https://router.huggingface.co/v1");
+      setApiKey("");
+      setPresetHint(
+        "Paste a fine-grained HF token with Inference Providers permission. " +
+          "When connecting a model, set Remote model ID to a router model such as " +
+          "Qwen/Qwen2.5-Coder-7B-Instruct.",
+      );
+      return;
+    }
+    setName("Colab GPU");
+    setEndpoint("");
+    setPresetHint(null);
   }
 
   function handleEdit(rt: RuntimeItem) {
@@ -246,9 +269,35 @@ export function RemoteRuntimesSection({
         onSubmit={handleRegister}
         className="rounded border border-[#e2dfd7] bg-white p-5 space-y-4"
       >
-        <h3 className="text-sm font-semibold text-[#16181d]">
-          {isEditing ? "Edit Remote Runtime" : "Register Remote Runtime"}
-        </h3>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-sm font-semibold text-[#16181d]">
+            {isEditing ? "Edit Remote Runtime" : "Register Remote Runtime"}
+          </h3>
+          {!isEditing ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs text-[#5a606b]">Preset:</span>
+              <button
+                type="button"
+                onClick={() => applyQuickPreset("tunnel")}
+                className="rounded border border-[#d6d2c9] bg-[#f7f6f2] px-2.5 py-1 text-xs font-medium text-[#16181d] hover:bg-[#efede7]"
+              >
+                Colab / Kaggle Tunnel
+              </button>
+              <button
+                type="button"
+                onClick={() => applyQuickPreset("huggingface")}
+                className="rounded border border-[#d6d2c9] bg-[#f7f6f2] px-2.5 py-1 text-xs font-medium text-[#16181d] hover:bg-[#efede7]"
+              >
+                Hugging Face Router
+              </button>
+            </div>
+          ) : null}
+        </div>
+        {presetHint ? (
+          <p className="rounded border border-[#cfe0dc] bg-[#f4f9f7] px-3 py-2 text-xs text-[#2d4a44]">
+            {presetHint}
+          </p>
+        ) : null}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           <div>
             <label htmlFor="remote-name" className="block text-sm font-medium text-[#2d323b]">

@@ -195,6 +195,7 @@ def test_colab_generator_generates_unique_api_keys_and_allows_no_session_limit()
         ({"max_session_minutes": 5}, 400, "Max session minutes"),
         ({"parallel": 9}, 422, "less than or equal to 8"),
         ({"source_type": "unknown"}, 422, "Input should be"),
+        ({"target": "unknown"}, 422, "Input should be"),
     ],
 )
 def test_colab_notebook_validation_errors(
@@ -207,3 +208,22 @@ def test_colab_notebook_validation_errors(
         response = _generate(client, **overrides)
         assert response.status_code == expected_status
         assert detail_fragment in response.text
+
+
+def test_generate_kaggle_notebook_for_hf_repo(test_config: ChassisConfig) -> None:
+    with TestClient(create_app(test_config)) as client:
+        response = _generate(client, target="kaggle")
+        assert response.status_code == 200
+        data = response.json()
+
+        assert data["target"] == "kaggle"
+        assert data["filename"] == "chassis-kaggle-qwen3-4b-gguf-q4-k-m.ipynb"
+        assert data["api_key"].startswith("kaggle_")
+        script = data["script"]
+        compile(script, "chassis_kaggle_bootstrap.py", "exec")
+        assert "/kaggle/working/chassis-kaggle" in script
+        assert "chassis-kaggle" in script
+        assert "CHASSIS {banner_label} WORKER IS READY" in script
+        intro = "".join(data["notebook"]["cells"][0]["source"])
+        assert "Kaggle policy warning" in intro
+        assert "GPU T4 x2" in intro

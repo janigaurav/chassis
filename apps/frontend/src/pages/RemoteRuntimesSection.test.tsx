@@ -216,6 +216,11 @@ describe("RemoteRuntimesSection", () => {
     fireEvent.change(endpointInput, { target: { value: "https://gpu.example.com" } });
     expect(screen.queryByText(/this endpoint uses unencrypted HTTP/i)).not.toBeInTheDocument();
 
+    fireEvent.click(screen.getByRole("button", { name: "Hugging Face Router" }));
+    expect(screen.getByLabelText("Runtime Name")).toHaveValue("Hugging Face Router");
+    expect(endpointInput).toHaveValue("https://router.huggingface.co/v1");
+    expect(screen.getByText(/Inference Providers permission/i)).toBeInTheDocument();
+
     const { rerender } = render(
       <RemoteRuntimesSection runtimes={[]} models={[model]} onRefresh={vi.fn()} />,
     );

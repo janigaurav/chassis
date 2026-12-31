@@ -220,8 +220,11 @@ export function registerRemoteRuntime(
 
 export type ColabSourceType = "hf_repo" | "gguf_url";
 
+export type NotebookTarget = "colab" | "kaggle";
+
 export interface GenerateColabNotebookPayload {
   source_type: ColabSourceType;
+  target?: NotebookTarget;
   hf_repo?: string;
   hf_quant?: string;
   gguf_url?: string;
@@ -235,6 +238,7 @@ export interface GenerateColabNotebookPayload {
 }
 
 export interface ColabNotebookResponse {
+  target?: NotebookTarget;
   filename: string;
   notebook: Record<string, unknown>;
   notebook_json: string;

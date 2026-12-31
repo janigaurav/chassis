@@ -196,17 +196,18 @@ from pathlib import Path
 
 CONFIG = __CONFIG__
 
-WORK_DIR = Path("/content/chassis-colab")
+WORK_DIR = Path(CONFIG.get("work_dir", "/content/chassis-colab"))
 BIN_DIR = WORK_DIR / "bin"
 MODEL_DIR = WORK_DIR / "models"
 LOG_DIR = WORK_DIR / "logs"
 LLAMA_DIR = WORK_DIR / "llama.cpp"
+LOG_PREFIX = CONFIG.get("log_prefix", "chassis-colab")
 for _directory in (BIN_DIR, MODEL_DIR, LOG_DIR):
     _directory.mkdir(parents=True, exist_ok=True)
 
 
 def log(message):
-    print(f"[chassis-colab] {message}", flush=True)
+    print(f"[{LOG_PREFIX}] {message}", flush=True)
 
 
 def log_tail(path, lines=40):
@@ -359,12 +360,23 @@ def check_gpu():
     colab_gpu = os.environ.get("COLAB_GPU", "<unset>")
     cuda_visible = os.environ.get("CUDA_VISIBLE_DEVICES", "<unset>")
     driver_present = Path("/proc/driver/nvidia/version").is_file()
+    target_name = CONFIG.get("target", "colab")
+    if target_name == "kaggle":
+        gpu_hint = (
+            "In Kaggle open Settings > Accelerator and select GPU T4 x2 or GPU P100, "
+            "then turn the session on and rerun this cell. "
+        )
+    else:
+        gpu_hint = (
+            "In Colab choose Runtime > Change runtime type > Hardware accelerator: T4 GPU, "
+            "click Save, then Runtime > Disconnect and delete runtime (or Reconnect) and "
+            "rerun this cell. GPU assignment is not guaranteed on free Colab; retry later "
+            "if no GPU is available. "
+        )
     raise RuntimeError(
         "No GPU runtime detected (nvidia-smi and PyTorch CUDA are unavailable). "
-        "In Colab choose Runtime > Change runtime type > Hardware accelerator: T4 GPU, "
-        "click Save, then Runtime > Disconnect and delete runtime (or Reconnect) and "
-        "rerun this cell. GPU assignment is not guaranteed on free Colab; retry later "
-        "if no GPU is available. Diagnostics: "
+        + gpu_hint
+        + "Diagnostics: "
         f"COLAB_GPU={colab_gpu}, CUDA_VISIBLE_DEVICES={cuda_visible}, "
         f"nvidia_driver={'yes' if driver_present else 'no'}."
     )
@@ -872,7 +884,8 @@ def main():
             raise RuntimeError(f"Tunnel did not become ready: {last_error}")
 
         print("\n" + "=" * 72, flush=True)
-        print("CHASSIS COLAB WORKER IS READY", flush=True)
+        banner_label = CONFIG.get("target", "colab").upper()
+        print(f"CHASSIS {banner_label} WORKER IS READY", flush=True)
         print(f"CHASSIS_ENDPOINT={public_url}", flush=True)
         print(f"CHASSIS_API_KEY={api_key}", flush=True)
         print(f"CHASSIS_MODEL_ID={model_name}", flush=True)
@@ -990,7 +1003,7 @@ def main():
             server_log_fh.close()
         except Exception:
             pass
-        log("Colab worker stopped.")
+        log("Worker stopped.")
 
 
 if __name__ == "__main__":
@@ -1004,11 +1017,65 @@ def _md_code(value: str) -> str:
 
 def _build_markdown_cells(
     *,
+    target: str,
     model_name: str,
     source_summary: str,
     max_session_minutes: int,
     idle_timeout_minutes: int,
 ) -> tuple[list[str], list[str]]:
+    if target == "kaggle":
+        intro = [
+            "# Chassis — Kaggle Free GPU Worker (Experimental)\n",
+            "\n",
+            f"Generated for remote model ID {_md_code(model_name)}.\n",
+            f"Model source: {_md_code(source_summary)}.\n",
+            "\n",
+            "## How to use\n",
+            "1. In Kaggle, open **Settings → Accelerator** and choose **GPU T4 x2** or "
+            "**GPU P100**, and ensure **Internet** is turned **On**.\n",
+            "2. Run the single code cell below. It installs `llama.cpp`, downloads the model, "
+            "starts `llama-server`, warms up and benchmarks the model, opens a free Cloudflare "
+            "Quick Tunnel, health-checks the public endpoint, and prints `CHASSIS_ENDPOINT`, "
+            "`CHASSIS_API_KEY`, `CHASSIS_MODEL_ID`, and `CHASSIS_WARM_OUTPUT_TPS`.\n",
+            "3. Keep the cell running. Paste `CHASSIS_ENDPOINT` into Chassis → Runtimes → "
+            "Remote OpenAI Endpoints. The matching API key is prefilled when you generate this "
+            f"notebook; use remote model ID {_md_code(model_name)} when connecting the model.\n",
+            "\n",
+            "> **Kaggle policy warning (Experimental):** Kaggle documents free GPU access "
+            "for notebook workloads and has warned against running persistent LLM hosting or "
+            "inference APIs on free notebooks. Sessions can be terminated without warning and "
+            "account restrictions are possible. Use only at your own risk for personal "
+            "interactive experiments, and stop the session immediately when finished. Traffic "
+            "between your machine and Kaggle passes through Cloudflare.\n",
+            "\n",
+            f"Auto-stop: {max_session_minutes} minute session limit"
+            + (
+                f", {idle_timeout_minutes} minute idle timeout.\n"
+                if idle_timeout_minutes > 0
+                else ", idle timeout disabled.\n"
+            ),
+        ]
+        next_steps = [
+            "## After the Kaggle cell prints the endpoint\n",
+            "\n",
+            "1. In Chassis → **Runtimes** → **Remote OpenAI Endpoints**, paste the printed "
+            "endpoint URL into **Endpoint URL** (the API key field should already contain the "
+            "generated key).\n",
+            "2. Click **Save remote runtime**, select your registered model, set **Remote model "
+            f"ID** to {_md_code(model_name)}, and click **Connect model**.\n",
+            "3. Use **Check health** and **Quick Completion Check** to verify the tunnel and "
+            "model are reachable.\n",
+            "\n",
+            "### Troubleshooting\n",
+            "- If the cell says no GPU is available, enable GPU T4 x2 or P100 in **Settings → "
+            "Accelerator** and rerun.\n",
+            "- Make sure **Internet** is enabled in Kaggle notebook settings so downloads and "
+            "Cloudflare Quick Tunnel can connect.\n",
+            "- Logs stay in `/kaggle/working/chassis-kaggle/logs/`.\n",
+            "- If the session disconnects, rerun the cell to print a new endpoint URL.\n",
+        ]
+        return intro, next_steps
+
     intro = [
         "# Chassis — Google Colab Free GPU Worker\n",
         "\n",
@@ -1088,6 +1155,7 @@ def _cell(cell_type: str, cell_id: str, lines: list[str]) -> dict[str, Any]:
 def build_colab_notebook(
     *,
     source_type: str,
+    target: str = "colab",
     hf_repo: str | None = None,
     hf_quant: str | None = None,
     gguf_url: str | None = None,
@@ -1100,6 +1168,11 @@ def build_colab_notebook(
     idle_timeout_minutes: int = 60,
 ) -> dict[str, Any]:
     """Build a downloadable .ipynb bundle and its standalone bootstrap script."""
+    if target not in ("colab", "kaggle"):
+        raise ColabBundleError(
+            "Target platform must be 'colab' or 'kaggle'.",
+            code="colab_invalid_target",
+        )
     if source_type not in ("hf_repo", "gguf_url"):
         raise ColabBundleError(
             "Model source must be 'hf_repo' or 'gguf_url'.",
@@ -1155,9 +1228,16 @@ def build_colab_notebook(
 
     resolved_model_name = _validate_model_name(model_name, fallback_name)
     token = _validate_hf_token(hf_token)
-    api_key = f"colab_{secrets.token_urlsafe(24)}"
+    api_key = f"{target}_{secrets.token_urlsafe(24)}"
+    work_dir = (
+        "/kaggle/working/chassis-kaggle" if target == "kaggle" else "/content/chassis-colab"
+    )
+    log_prefix = f"chassis-{target}"
 
     config: dict[str, Any] = {
+        "target": target,
+        "work_dir": work_dir,
+        "log_prefix": log_prefix,
         "source_type": source_type,
         "hf_repo": repo,
         "hf_quant": quant,
@@ -1180,6 +1260,7 @@ def build_colab_notebook(
     script = _script_template().replace("__CONFIG__", config_literal)
 
     intro_lines, next_steps_lines = _build_markdown_cells(
+        target=target,
         model_name=resolved_model_name,
         source_summary=source_summary,
         max_session_minutes=max_session_minutes,
@@ -1203,8 +1284,9 @@ def build_colab_notebook(
         "nbformat": 4,
         "nbformat_minor": 5,
     }
-    filename_out = f"chassis-colab-{_slugify(resolved_model_name)}.ipynb"
+    filename_out = f"chassis-{target}-{_slugify(resolved_model_name)}.ipynb"
     return {
+        "target": target,
         "filename": filename_out,
         "notebook": notebook,
         "script": script,
