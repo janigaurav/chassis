@@ -5,7 +5,7 @@ Local LLM orchestrator and OpenAI-compatible gateway for coding agents. It runs 
 ## What is working (Phase 0 to Phase 2)
 
 - FastAPI control plane at `http://127.0.0.1:8787` and OpenAI-compatible gateway at `http://127.0.0.1:4000/v1`
-- Health, readiness, hardware, request history, and log endpoints (`/health`, `/ready`, `/api/v1/system/health`, `/api/v1/system/info`, `/api/v1/system/logs`, `/api/v1/system/requests`)
+- Health, readiness, hardware, local metrics, request history, and log endpoints (`/health`, `/ready`, `/api/v1/system/health`, `/api/v1/system/info`, `/api/v1/system/metrics`, `/api/v1/system/logs`, `/api/v1/system/requests`)
 - SQLite metadata storage with SQLAlchemy and Alembic migrations (`data/chassis.db`)
 - YAML configuration with environment variable overrides (`CHASSIS_*`)
 - File and console logging with bearer token redaction, plus PID and port checks (`chassis start`, `chassis stop`, `chassis status`)
@@ -14,7 +14,7 @@ Local LLM orchestrator and OpenAI-compatible gateway for coding agents. It runs 
 - Remote OpenAI-compatible endpoints (`remote_openai`) for Colab, Kaggle, or Hugging Face tunnels: register an endpoint and optional API key (`POST /api/v1/runtimes/remote`), probe `/v1/models`, and let the gateway inject upstream bearer authentication without returning the key to clients
 - Google Colab free-GPU notebook generator (`POST /api/v1/runtimes/colab/notebook`): build a downloadable one-cell `.ipynb` that installs `llama.cpp`, downloads a GGUF model from a Hugging Face repo+quant or direct GGUF URL, starts `llama-server` with an API key, opens a free Cloudflare Quick Tunnel, and prints the endpoint for Chassis
 - Model alias CRUD and readiness-gated activation (`/api/v1/aliases`), SSE streaming and non-streaming `/v1/chat/completions`, payload sanitization, and rotatable local API key auth (`/api/v1/settings/api-key`)
-- Local React, TypeScript, Vite, and Tailwind CSS dashboard (`Overview`, `Models`, `Runtimes`, `API & Integrations`, `Hardware`, `Settings`, `Logs`)
+- Local React, TypeScript, Vite, and Tailwind CSS dashboard (`Overview`, `Models`, `Runtimes`, `API & Integrations`, `Hardware`, `Monitoring`, `Settings`, `Logs`)
 
 Later phases add Ollama support, model catalog downloads, monitoring metrics, and packaged installers. See [docs/PRD.md](docs/PRD.md) for the full specification and [docs/client-compatibility-notes.md](docs/client-compatibility-notes.md) for early coding-agent payload notes.
 

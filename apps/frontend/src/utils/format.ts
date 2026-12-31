@@ -17,3 +17,20 @@ export function formatBytes(bytes: number): string {
   const value = bytes / 1024 ** idx;
   return `${value.toFixed(idx >= 2 ? 1 : 0)} ${units[idx]}`;
 }
+
+export function formatUptime(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds < 0) {
+    return "0s";
+  }
+  const total = Math.floor(seconds);
+  const hours = Math.floor(total / 3600);
+  const mins = Math.floor((total % 3600) / 60);
+  const secs = total % 60;
+  if (hours > 0) {
+    return `${hours}h ${mins}m`;
+  }
+  if (mins > 0) {
+    return `${mins}m ${secs}s`;
+  }
+  return `${secs}s`;
+}

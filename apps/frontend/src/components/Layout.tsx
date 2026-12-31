@@ -6,6 +6,9 @@ interface LayoutProps {
   onSelectSection: (section: NavSection) => void;
   statusLabel: string;
   isHealthy: boolean;
+  controlPlaneAddress?: string;
+  externalAccess?: boolean;
+  connectionError?: string | null;
   children: ReactNode;
 }
 
@@ -15,7 +18,7 @@ const NAV_ITEMS: { id: NavSection; label: string; phase?: string }[] = [
   { id: "runtimes", label: "Runtimes" },
   { id: "integrations", label: "API & Integrations" },
   { id: "hardware", label: "Hardware" },
-  { id: "monitoring", label: "Monitoring", phase: "Phase 5" },
+  { id: "monitoring", label: "Monitoring" },
   { id: "settings", label: "Settings" },
   { id: "logs", label: "Logs" },
 ];
@@ -89,6 +92,9 @@ export function Layout({
   onSelectSection,
   statusLabel,
   isHealthy,
+  controlPlaneAddress = "127.0.0.1:8787",
+  externalAccess = false,
+  connectionError = null,
   children,
 }: LayoutProps) {
   return (
@@ -127,6 +133,7 @@ export function Layout({
               <button
                 key={item.id}
                 type="button"
+                aria-current={active ? "page" : undefined}
                 onClick={() => onSelectSection(item.id)}
                 className={`flex items-center justify-between gap-2 rounded px-3 py-2 text-left text-sm whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#0f766e] ${
                   active
@@ -139,7 +146,7 @@ export function Layout({
                   <span>{item.label}</span>
                 </span>
                 {item.phase ? (
-                  <span className="hidden md:inline text-[11px] font-mono text-[#767c87]">
+                  <span className="hidden md:inline text-[11px] font-mono text-[#575d66]">
                     {item.phase}
                   </span>
                 ) : null}
@@ -149,12 +156,22 @@ export function Layout({
         </nav>
 
         <div className="mt-auto hidden md:block px-5 py-4 border-t border-[#e2dfd7] text-xs text-[#5a606b] space-y-1">
-          <p className="font-mono text-[#16181d]">127.0.0.1:8787</p>
-          <p>Localhost only.</p>
+          <p className="font-mono text-[#16181d]">{controlPlaneAddress}</p>
+          <p>{externalAccess ? "Custom binding." : "Localhost only."}</p>
         </div>
       </aside>
 
-      <main className="flex-1 min-w-0 p-5 md:p-8 max-w-6xl">{children}</main>
+      <main className="flex-1 min-w-0 p-5 md:p-8 max-w-6xl">
+        {connectionError && activeSection !== "overview" ? (
+          <div
+            role="alert"
+            className="mb-5 rounded border border-[#e7c6c2] bg-[#fdf2f0] px-4 py-3 text-sm text-[#8a2318]"
+          >
+            {connectionError}
+          </div>
+        ) : null}
+        {children}
+      </main>
     </div>
   );
 }

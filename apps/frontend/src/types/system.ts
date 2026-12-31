@@ -200,6 +200,70 @@ export interface GatewayRequestItem {
   duration_ms: number;
   stream: boolean;
   error_code: string | null;
+  ttft_ms?: number | null;
+  prompt_tokens?: number | null;
+  completion_tokens?: number | null;
+  tokens_per_second?: number | null;
+}
+
+export interface AliasMetricsSummary {
+  alias: string;
+  requests: number;
+  errors: number;
+  avg_duration_ms: number | null;
+  avg_ttft_ms: number | null;
+  avg_tokens_per_second: number | null;
+  completion_tokens: number;
+}
+
+export interface BackendMetricsSummary {
+  backend_type: string;
+  requests: number;
+  errors: number;
+  avg_duration_ms: number | null;
+  avg_tokens_per_second: number | null;
+}
+
+export interface SystemMetrics {
+  timestamp: string;
+  uptime_seconds: number;
+  summary: {
+    window_size: number | null;
+    total_requests: number;
+    success_count: number;
+    error_count: number;
+    cancelled_count: number;
+    error_rate_percent: number;
+    avg_duration_ms: number | null;
+    p95_duration_ms: number | null;
+    avg_ttft_ms: number | null;
+    avg_tokens_per_second: number | null;
+    total_prompt_tokens: number;
+    total_completion_tokens: number;
+    by_alias: AliasMetricsSummary[];
+    by_backend: BackendMetricsSummary[];
+  };
+  requests: GatewayRequestItem[];
+  host: {
+    cpu_percent: number;
+    memory_total_bytes: number;
+    memory_used_bytes: number;
+    memory_available_bytes: number;
+    memory_used_percent: number;
+    gpus: GpuDevice[];
+  };
+  runtimes: {
+    id: string;
+    name: string;
+    type: string;
+    status: string;
+    model_name: string | null;
+    endpoint: string | null;
+  }[];
+  privacy: {
+    prompts_stored: boolean;
+    local_only: boolean;
+  };
 }
 
 export interface SettingsResponse {

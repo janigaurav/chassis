@@ -4,8 +4,8 @@ import { HardwarePage } from "./pages/HardwarePage";
 import { IntegrationsPage } from "./pages/IntegrationsPage";
 import { LogsPage } from "./pages/LogsPage";
 import { ModelsPage } from "./pages/ModelsPage";
+import { MonitoringPage } from "./pages/MonitoringPage";
 import { OverviewPage } from "./pages/OverviewPage";
-import { PlaceholderPage } from "./pages/PlaceholderPage";
 import { RuntimesPage } from "./pages/RuntimesPage";
 import { SettingsPage } from "./pages/SettingsPage";
 import {
@@ -101,6 +101,10 @@ export function App() {
 
   const isHealthy = health?.status === "ok" && !error;
   const statusLabel = error ? "Offline" : health?.status === "ok" ? "Ready" : "Starting";
+  const controlPlaneAddress = health
+    ? `${health.control_plane.host}:${health.control_plane.port}`
+    : "127.0.0.1:8787";
+  const externalAccess = Boolean(health?.privacy.external_access);
 
   return (
     <Layout
@@ -108,6 +112,9 @@ export function App() {
       onSelectSection={setActiveSection}
       statusLabel={statusLabel}
       isHealthy={isHealthy}
+      controlPlaneAddress={controlPlaneAddress}
+      externalAccess={externalAccess}
+      connectionError={error}
     >
       {activeSection === "overview" ? (
         <OverviewPage
@@ -161,17 +168,7 @@ export function App() {
 
       {activeSection === "logs" ? <LogsPage runtimes={runtimes} /> : null}
 
-      {activeSection === "monitoring" ? (
-        <PlaceholderPage
-          title="Monitoring"
-          phase="Phase 5"
-          description="Local inference latency, tokens/sec, memory consumption, and error rate metrics."
-          deliverables={[
-            "Track TTFT, tokens per second, and model load duration locally",
-            "Monitor host RAM, CPU, and GPU/VRAM usage during active coding-agent sessions",
-          ]}
-        />
-      ) : null}
+      {activeSection === "monitoring" ? <MonitoringPage /> : null}
     </Layout>
   );
 }

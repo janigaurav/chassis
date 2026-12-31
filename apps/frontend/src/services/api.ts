@@ -10,6 +10,7 @@ import type {
   SettingsResponse,
   SystemHealth,
   SystemInfo,
+  SystemMetrics,
 } from "../types/system";
 
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
@@ -42,6 +43,10 @@ export function fetchSystemHealth(): Promise<SystemHealth> {
 
 export function fetchSystemInfo(): Promise<SystemInfo> {
   return requestJson<SystemInfo>("/api/v1/system/info");
+}
+
+export function fetchSystemMetrics(limit = 50): Promise<SystemMetrics> {
+  return requestJson<SystemMetrics>(`/api/v1/system/metrics?limit=${limit}`);
 }
 
 export function fetchSystemLogs(lines = 120): Promise<LogsResponse> {

@@ -250,10 +250,45 @@ def create_gateway_app(
         manager: RuntimeManager = request.app.state.runtime_manager
         metrics: GatewayMetricsBuffer = request.app.state.gateway_metrics
 
+        def _extract_usage_and_tps(
+            obj: dict[str, Any],
+            elapsed_ms: float,
+            gen_elapsed_s: float | None = None,
+        ) -> tuple[int | None, int | None, float | None]:
+            usage = obj.get("usage")
+            p_toks: int | None = None
+            c_toks: int | None = None
+            if isinstance(usage, dict):
+                raw_p = usage.get("prompt_tokens")
+                raw_c = usage.get("completion_tokens")
+                if isinstance(raw_p, int) and not isinstance(raw_p, bool):
+                    p_toks = raw_p
+                if isinstance(raw_c, int) and not isinstance(raw_c, bool):
+                    c_toks = raw_c
+
+            tps: float | None = None
+            timings = obj.get("timings")
+            if isinstance(timings, dict):
+                raw_tps = timings.get("predicted_per_second")
+                if isinstance(raw_tps, (int, float)) and not isinstance(raw_tps, bool):
+                    if raw_tps > 0:
+                        tps = round(float(raw_tps), 2)
+            if tps is None and c_toks and c_toks > 0:
+                window_s = gen_elapsed_s if (gen_elapsed_s and gen_elapsed_s > 0.05) else (
+                    elapsed_ms / 1000.0
+                )
+                if window_s > 0:
+                    tps = round(c_toks / window_s, 2)
+            return p_toks, c_toks, tps
+
         def record_metric(
             status_code: int,
             backend_type: str,
             error_code: str | None = None,
+            ttft_ms: float | None = None,
+            prompt_tokens: int | None = None,
+            completion_tokens: int | None = None,
+            tokens_per_second: float | None = None,
         ) -> None:
             elapsed_ms = round((time.monotonic() - started_mono) * 1000, 2)
             metrics.record(
@@ -266,6 +301,10 @@ def create_gateway_app(
                     duration_ms=elapsed_ms,
                     stream=is_stream,
                     error_code=error_code,
+                    ttft_ms=round(ttft_ms, 2) if ttft_ms is not None else None,
+                    prompt_tokens=prompt_tokens,
+                    completion_tokens=completion_tokens,
+                    tokens_per_second=tokens_per_second,
                 )
             )
 
@@ -347,9 +386,20 @@ def create_gateway_app(
                     error_type="api_error",
                 )
 
+            p_toks: int | None = None
+            c_toks: int | None = None
+            tps: float | None = None
             if isinstance(body, dict):
                 body["model"] = target.alias
-            record_metric(200, target.backend_type)
+                elapsed_ms_now = (time.monotonic() - started_mono) * 1000
+                p_toks, c_toks, tps = _extract_usage_and_tps(body, elapsed_ms_now)
+            record_metric(
+                200,
+                target.backend_type,
+                prompt_tokens=p_toks,
+                completion_tokens=c_toks,
+                tokens_per_second=tps,
+            )
             return JSONResponse(status_code=200, content=body, headers={"X-Request-ID": request_id})
 
         client = httpx.AsyncClient(timeout=180.0)
@@ -393,6 +443,11 @@ def create_gateway_app(
         async def sse_generator() -> AsyncIterator[bytes]:
             stream_err: str | None = None
             disconnected = False
+            first_token_mono: float | None = None
+            ttft_ms: float | None = None
+            stream_prompt_tokens: int | None = None
+            stream_completion_tokens: int | None = None
+            stream_tps: float | None = None
             try:
                 async for line in upstream_stream.aiter_lines():
                     if await request.is_disconnected():
@@ -410,6 +465,31 @@ def create_gateway_app(
                     try:
                         chunk = json.loads(data_str)
                         if isinstance(chunk, dict):
+                            if first_token_mono is None:
+                                choices = chunk.get("choices") or []
+                                if choices and isinstance(choices[0], dict):
+                                    delta = choices[0].get("delta") or {}
+                                    if isinstance(delta, dict) and (
+                                        delta.get("content")
+                                        or delta.get("reasoning_content")
+                                        or delta.get("tool_calls")
+                                    ):
+                                        first_token_mono = time.monotonic()
+                                        ttft_ms = (first_token_mono - started_mono) * 1000
+                            elapsed_ms_now = (time.monotonic() - started_mono) * 1000
+                            gen_s = (
+                                (time.monotonic() - first_token_mono)
+                                if first_token_mono is not None
+                                else None
+                            )
+                            p_t, c_t, tps = _extract_usage_and_tps(chunk, elapsed_ms_now, gen_s)
+                            if p_t is not None:
+                                stream_prompt_tokens = p_t
+                            if c_t is not None:
+                                stream_completion_tokens = c_t
+                            if tps is not None:
+                                stream_tps = tps
+
                             chunk["model"] = target.alias
                             encoded = json.dumps(chunk, separators=(",", ":"))
                             yield f"data: {encoded}\n\n".encode()
@@ -436,7 +516,15 @@ def create_gateway_app(
                 await upstream_cm.__aexit__(None, None, None)
                 await client.aclose()
                 status_recorded = 499 if disconnected else (200 if stream_err is None else 502)
-                record_metric(status_recorded, target.backend_type, stream_err)
+                record_metric(
+                    status_recorded,
+                    target.backend_type,
+                    stream_err,
+                    ttft_ms=ttft_ms,
+                    prompt_tokens=stream_prompt_tokens,
+                    completion_tokens=stream_completion_tokens,
+                    tokens_per_second=stream_tps,
+                )
 
         return StreamingResponse(
             sse_generator(),

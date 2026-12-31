@@ -24,6 +24,7 @@ export function ModelsPage({
   const [presetsEdited, setPresetsEdited] = useState(false);
   const [recursive, setRecursive] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [removingId, setRemovingId] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
@@ -84,12 +85,15 @@ export function ModelsPage({
   async function handleRemove(modelId: string) {
     setStatusMessage(null);
     setErrorMessage(null);
+    setRemovingId(modelId);
     try {
       await deleteModel(modelId);
       setStatusMessage("Model removed from registry (file on disk kept intact).");
       onRefresh();
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : "Failed to remove model.");
+    } finally {
+      setRemovingId(null);
     }
   }
 
@@ -257,10 +261,12 @@ export function ModelsPage({
                     </button>
                     <button
                       type="button"
+                      disabled={removingId === model.id}
+                      aria-label={`Unregister ${model.name}`}
                       onClick={() => void handleRemove(model.id)}
-                      className="rounded border border-[#d6d2c9] bg-white px-3 py-1.5 text-xs font-medium text-[#5a606b] hover:bg-[#f2f0ea]"
+                      className="rounded border border-[#d6d2c9] bg-white px-3 py-1.5 text-xs font-medium text-[#5a606b] hover:bg-[#f2f0ea] disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#0f766e]"
                     >
-                      Unregister
+                      {removingId === model.id ? "Removing..." : "Unregister"}
                     </button>
                   </div>
                 </div>

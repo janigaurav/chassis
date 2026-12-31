@@ -5,16 +5,19 @@ from __future__ import annotations
 import logging
 import subprocess
 import time
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+import psutil
 from sqlalchemy import select, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app import __version__
 from app.core.config import ChassisConfig
-from app.hardware import detect_hardware_snapshot
+from app.gateway.base import GatewayMetricsBuffer
+from app.hardware import detect_hardware_snapshot, probe_nvidia_smi
 from app.models.setting import Setting
 from app.runtimes.llama_cpp import find_llama_server
 
@@ -90,6 +93,59 @@ def get_system_info(config: ChassisConfig) -> dict[str, Any]:
         fallback_dir=config.repo_root,
         llama_devices_output=llama_devices_output,
     )
+
+
+def get_system_metrics(
+    metrics: GatewayMetricsBuffer,
+    started_at: float,
+    runtimes: list[dict[str, Any]] | None = None,
+    limit: int = 50,
+) -> dict[str, Any]:
+    """Return local inference aggregates and lightweight host resource metrics."""
+    mem = psutil.virtual_memory()
+    gpus = [gpu.to_dict() for gpu in probe_nvidia_smi()]
+    runtime_summaries = [
+        {
+            "id": rt["id"],
+            "name": rt["name"],
+            "type": rt["type"],
+            "status": (
+                rt["active_instance"]["status"]
+                if rt.get("active_instance")
+                else rt["status"]
+            ),
+            "model_name": (
+                rt["active_instance"]["model_name"]
+                if rt.get("active_instance")
+                else None
+            ),
+            "endpoint": (
+                rt["active_instance"]["endpoint"]
+                if rt.get("active_instance")
+                else rt.get("endpoint")
+            ),
+        }
+        for rt in (runtimes or [])
+    ]
+    return {
+        "timestamp": datetime.now(UTC).isoformat(),
+        "uptime_seconds": round(max(0.0, time.monotonic() - started_at), 2),
+        "summary": metrics.summary(),
+        "requests": metrics.recent(limit=limit),
+        "host": {
+            "cpu_percent": round(float(psutil.cpu_percent(interval=None)), 1),
+            "memory_total_bytes": mem.total,
+            "memory_used_bytes": mem.used,
+            "memory_available_bytes": mem.available,
+            "memory_used_percent": round(float(mem.percent), 1),
+            "gpus": gpus,
+        },
+        "runtimes": runtime_summaries,
+        "privacy": {
+            "prompts_stored": False,
+            "local_only": True,
+        },
+    }
 
 
 def read_control_plane_logs(logs_dir: Path, lines: int = 100) -> dict[str, Any]:

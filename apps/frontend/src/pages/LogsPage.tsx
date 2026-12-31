@@ -18,7 +18,12 @@ export function LogsPage({ runtimes }: LogsPageProps) {
     setLoading(true);
     setError(null);
     try {
-      if (source === "runtime" && llama) {
+      if (source === "runtime") {
+        if (!llama) {
+          setLogs(null);
+          setError("No runtime discovered yet. Run Re-detect on Runtimes or switch to Control Plane Logs.");
+          return;
+        }
         setLogs(await fetchRuntimeLogs(llama.id, 150));
       } else {
         setLogs(await fetchSystemLogs(150));
@@ -49,8 +54,9 @@ export function LogsPage({ runtimes }: LogsPageProps) {
         <div className="flex items-center gap-2">
           <button
             type="button"
+            aria-pressed={source === "runtime"}
             onClick={() => setSource("runtime")}
-            className={`rounded border px-3 py-1.5 text-xs font-medium ${
+            className={`rounded border px-3 py-1.5 text-xs font-medium focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#0f766e] ${
               source === "runtime"
                 ? "border-[#0f766e] bg-[#eef7f5] text-[#0f766e]"
                 : "border-[#d6d2c9] bg-white text-[#424852]"
@@ -60,8 +66,9 @@ export function LogsPage({ runtimes }: LogsPageProps) {
           </button>
           <button
             type="button"
+            aria-pressed={source === "system"}
             onClick={() => setSource("system")}
-            className={`rounded border px-3 py-1.5 text-xs font-medium ${
+            className={`rounded border px-3 py-1.5 text-xs font-medium focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#0f766e] ${
               source === "system"
                 ? "border-[#0f766e] bg-[#eef7f5] text-[#0f766e]"
                 : "border-[#d6d2c9] bg-white text-[#424852]"
@@ -73,7 +80,7 @@ export function LogsPage({ runtimes }: LogsPageProps) {
             type="button"
             disabled={loading}
             onClick={() => void loadLogs()}
-            className="rounded border border-[#d6d2c9] bg-white px-3 py-1.5 text-xs font-medium text-[#16181d] hover:bg-[#f2f0ea] disabled:opacity-60"
+            className="rounded border border-[#d6d2c9] bg-white px-3 py-1.5 text-xs font-medium text-[#16181d] hover:bg-[#f2f0ea] disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#0f766e]"
           >
             {loading ? "Refreshing..." : "Refresh"}
           </button>
@@ -84,7 +91,12 @@ export function LogsPage({ runtimes }: LogsPageProps) {
       </header>
 
       {error ? (
-        <p className="rounded border border-[#e2dfd7] bg-white p-4 text-sm text-[#5a606b]">{error}</p>
+        <p
+          role="alert"
+          className="rounded border border-[#e2dfd7] bg-white p-4 text-sm text-[#5a606b]"
+        >
+          {error}
+        </p>
       ) : null}
 
       {logs ? (
