@@ -94,6 +94,27 @@ export function App() {
     void loadData();
   }, [loadData]);
 
+  const refreshRuntimesOnly = useCallback(async () => {
+    try {
+      const res = await fetchRuntimes();
+      setRuntimes(res.runtimes);
+    } catch {
+      // Keep existing state on transient poll failure; full refresh surfaces errors.
+    }
+  }, []);
+
+  const persistedCtx = settingsData?.persisted["defaults.context_length"];
+  const persistedSlots = settingsData?.persisted["defaults.parallel_slots"];
+  const defaultContextLength =
+    typeof persistedCtx === "number"
+      ? persistedCtx
+      : (settingsData?.config.defaults.context_length ?? 8192);
+  const defaultParallelSlots =
+    typeof persistedSlots === "number"
+      ? persistedSlots
+      : (settingsData?.config.defaults.parallel_slots ?? 1);
+  const gatewayUrl = apiKeyInfo?.gateway_url ?? "http://127.0.0.1:4000/v1";
+
   function handleLoadModelInRuntime(modelId: string) {
     setPreselectedModelId(modelId);
     setActiveSection("runtimes");
@@ -122,6 +143,7 @@ export function App() {
           info={info}
           runtimes={runtimes}
           recentRequests={recentRequests}
+          gatewayUrl={gatewayUrl}
           refreshing={refreshing}
           lastUpdated={lastUpdated}
           error={error}
@@ -145,7 +167,10 @@ export function App() {
           models={models}
           presets={presets}
           preselectedModelId={preselectedModelId}
-          onRefresh={() => loadData()}
+          defaultContextLength={defaultContextLength}
+          defaultParallelSlots={defaultParallelSlots}
+          onPoll={refreshRuntimesOnly}
+          onRefresh={loadData}
           onOpenLogs={() => setActiveSection("logs")}
         />
       ) : null}

@@ -16,15 +16,23 @@ interface RuntimesPageProps {
   models: ModelItem[];
   presets: LlamaPresetItem[];
   preselectedModelId: string | null;
+  defaultContextLength?: number;
+  defaultParallelSlots?: number;
+  onPoll?: () => Promise<void>;
   onRefresh: () => Promise<void>;
   onOpenLogs: () => void;
 }
+
+const KNOWN_KV_TYPES = ["q8_0", "f16", "q4_0"];
 
 export function RuntimesPage({
   runtimes,
   models,
   presets,
   preselectedModelId,
+  defaultContextLength = 8192,
+  defaultParallelSlots = 1,
+  onPoll,
   onRefresh,
   onOpenLogs,
 }: RuntimesPageProps) {
@@ -33,11 +41,12 @@ export function RuntimesPage({
   const [selectedModelId, setSelectedModelId] = useState<string>("");
   const [selectedPresetName, setSelectedPresetName] = useState<string>("");
   const [device, setDevice] = useState<string>("auto");
-  const [ctxSize, setCtxSize] = useState<string>("8192");
-  const [parallel, setParallel] = useState<string>("1");
+  const [ctxSize, setCtxSize] = useState<string>(String(defaultContextLength));
+  const [parallel, setParallel] = useState<string>(String(defaultParallelSlots));
   const [gpuLayers, setGpuLayers] = useState<string>("auto");
   const [flashAttn, setFlashAttn] = useState<"auto" | "on" | "off">("auto");
-  const [cacheType, setCacheType] = useState<string>("q8_0");
+  const [cacheTypeK, setCacheTypeK] = useState<string>("q8_0");
+  const [cacheTypeV, setCacheTypeV] = useState<string>("q8_0");
   const [reasoning, setReasoning] = useState<"" | "on" | "off" | "auto">("");
   const [saveProfile, setSaveProfile] = useState<boolean>(false);
 
@@ -53,11 +62,12 @@ export function RuntimesPage({
 
   function applyProfileToForm(profile: ModelRuntimeProfile | undefined) {
     setDevice(profile?.device ?? "auto");
-    setCtxSize(String(profile?.ctx_size ?? 8192));
-    setParallel(String(profile?.parallel ?? 1));
+    setCtxSize(String(profile?.ctx_size ?? defaultContextLength));
+    setParallel(String(profile?.parallel ?? defaultParallelSlots));
     setGpuLayers(profile?.n_gpu_layers ?? "auto");
     setFlashAttn(profile?.flash_attn ?? "auto");
-    setCacheType(profile?.cache_type_k ?? "q8_0");
+    setCacheTypeK(profile?.cache_type_k ?? "q8_0");
+    setCacheTypeV(profile?.cache_type_v ?? profile?.cache_type_k ?? "q8_0");
     setReasoning(profile?.reasoning ?? "");
   }
 
@@ -123,12 +133,13 @@ export function RuntimesPage({
       return;
     }
     if (active.status === "starting" || active.status === "loading") {
+      const pollFn = onPoll ?? onRefresh;
       const timer = setInterval(() => {
-        void onRefresh();
+        void pollFn();
       }, 1500);
       return () => clearInterval(timer);
     }
-  }, [active, llama, onRefresh]);
+  }, [active, llama, onPoll, onRefresh]);
 
   async function handleDetect() {
     setError(null);
@@ -162,7 +173,7 @@ export function RuntimesPage({
       await onRefresh();
       setNotice(
         `Health check: ${res.state}${res.pid ? ` (PID ${res.pid})` : ""}${
-          res.detail && res.detail !== res.state ? ` — ${res.detail}` : ""
+          res.detail && res.detail !== res.state ? `: ${res.detail}` : ""
         }`,
       );
     } catch (err) {
@@ -181,6 +192,16 @@ export function RuntimesPage({
       setError("Select or import a GGUF model first.");
       return;
     }
+    const parsedCtx = Number.parseInt(ctxSize, 10);
+    if (!Number.isFinite(parsedCtx) || parsedCtx < 256 || parsedCtx > 1048576) {
+      setError("Context size must be between 256 and 1,048,576 tokens.");
+      return;
+    }
+    const parsedParallel = Number.parseInt(parallel, 10);
+    if (!Number.isFinite(parsedParallel) || parsedParallel < 1 || parsedParallel > 64) {
+      setError("Parallel slots must be between 1 and 64.");
+      return;
+    }
     setError(null);
     setNotice(null);
     setProbeReply(null);
@@ -189,12 +210,12 @@ export function RuntimesPage({
       await startRuntime(llama.id, {
         model_id: selectedModelId,
         preset_name: selectedPresetName || undefined,
-        ctx_size: Number.parseInt(ctxSize, 10) || 8192,
+        ctx_size: parsedCtx,
         n_gpu_layers: gpuLayers.trim() || "auto",
-        parallel: Math.min(64, Math.max(1, Number.parseInt(parallel, 10) || 1)),
+        parallel: parsedParallel,
         flash_attn: flashAttn,
-        cache_type_k: cacheType,
-        cache_type_v: cacheType,
+        cache_type_k: cacheTypeK,
+        cache_type_v: cacheTypeV,
         device,
         reasoning: reasoning || undefined,
         save_profile: saveProfile,
@@ -418,7 +439,22 @@ export function RuntimesPage({
                   ) : null}
                 </div>
               ) : (
-                <p className="text-sm text-[#5a606b]">No active llama-server process.</p>
+                <div className="space-y-2.5">
+                  <p className="text-sm text-[#5a606b]">No active llama-server process.</p>
+                  {llama.recent_instances[0]?.last_error ? (
+                    <div
+                      role="alert"
+                      className="rounded border border-[#e7c6c2] bg-[#fdf2f0] px-3 py-2 text-xs text-[#8a2318] space-y-1"
+                    >
+                      <p className="font-medium">
+                        Last launch failed ({llama.recent_instances[0].model_name ?? llama.recent_instances[0].model_id})
+                      </p>
+                      <pre className="whitespace-pre-wrap font-mono text-[11px]">
+                        {llama.recent_instances[0].last_error}
+                      </pre>
+                    </div>
+                  ) : null}
+                </div>
               )}
             </div>
           </section>
@@ -459,8 +495,9 @@ export function RuntimesPage({
                   id="launch-preset"
                   value={selectedPresetName}
                   onChange={(e) => handlePresetChange(e.target.value)}
-                  className="mt-1 w-full rounded border border-[#d6d2c9] bg-white px-3 py-2 font-mono text-sm text-[#16181d]"
+                  className="mt-1 w-full rounded border border-[#d6d2c9] bg-white px-3 py-2 font-mono text-sm text-[#16181d] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#0f766e]"
                 >
+                  <option value="">Custom / saved model profile</option>
                   {modelPresets.map((preset) => (
                     <option key={preset.name} value={preset.name}>
                       {preset.name}
@@ -551,17 +588,49 @@ export function RuntimesPage({
 
               <div>
                 <label htmlFor="launch-kv" className="block text-sm font-medium text-[#2d323b]">
-                  KV Cache Type (K/V)
+                  KV Cache Type (K)
                 </label>
                 <select
                   id="launch-kv"
-                  value={cacheType}
-                  onChange={(e) => setCacheType(e.target.value)}
-                  className="mt-1 w-full rounded border border-[#d6d2c9] bg-white px-3 py-2 font-mono text-sm text-[#16181d]"
+                  value={cacheTypeK}
+                  onChange={(e) => {
+                    const next = e.target.value;
+                    if (cacheTypeV === cacheTypeK) {
+                      setCacheTypeV(next);
+                    }
+                    setCacheTypeK(next);
+                  }}
+                  className="mt-1 w-full rounded border border-[#d6d2c9] bg-white px-3 py-2 font-mono text-sm text-[#16181d] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#0f766e]"
                 >
-                  <option value="q8_0">q8_0</option>
-                  <option value="f16">f16</option>
-                  <option value="q4_0">q4_0</option>
+                  {KNOWN_KV_TYPES.map((t) => (
+                    <option key={t} value={t}>
+                      {t}
+                    </option>
+                  ))}
+                  {!KNOWN_KV_TYPES.includes(cacheTypeK) ? (
+                    <option value={cacheTypeK}>{cacheTypeK}</option>
+                  ) : null}
+                </select>
+              </div>
+
+              <div>
+                <label htmlFor="launch-kv-v" className="block text-sm font-medium text-[#2d323b]">
+                  KV Cache Type (V)
+                </label>
+                <select
+                  id="launch-kv-v"
+                  value={cacheTypeV}
+                  onChange={(e) => setCacheTypeV(e.target.value)}
+                  className="mt-1 w-full rounded border border-[#d6d2c9] bg-white px-3 py-2 font-mono text-sm text-[#16181d] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#0f766e]"
+                >
+                  {KNOWN_KV_TYPES.map((t) => (
+                    <option key={t} value={t}>
+                      {t}
+                    </option>
+                  ))}
+                  {!KNOWN_KV_TYPES.includes(cacheTypeV) ? (
+                    <option value={cacheTypeV}>{cacheTypeV}</option>
+                  ) : null}
                 </select>
               </div>
 

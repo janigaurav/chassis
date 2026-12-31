@@ -160,13 +160,13 @@ export function ModelsPage({
                 setPresetsPath(e.target.value);
               }}
               placeholder="C:\Models\models.ini"
-              className="mt-1 w-full rounded border border-[#d6d2c9] bg-white px-3 py-1.5 font-mono text-xs text-[#16181d]"
+              className="mt-1 w-full rounded border border-[#d6d2c9] bg-white px-3 py-1.5 font-mono text-xs text-[#16181d] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#0f766e]"
             />
           </div>
           <button
             type="submit"
             disabled={busy}
-            className="rounded border border-[#d6d2c9] bg-white px-3 py-1.5 text-xs font-medium text-[#16181d] hover:bg-[#f2f0ea] disabled:opacity-60"
+            className="rounded border border-[#d6d2c9] bg-white px-3 py-1.5 text-xs font-medium text-[#16181d] hover:bg-[#f2f0ea] disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#0f766e]"
           >
             Sync models.ini
           </button>
@@ -255,7 +255,7 @@ export function ModelsPage({
                       type="button"
                       disabled={!model.file_exists}
                       onClick={() => onLoadModel(model.id)}
-                      className="rounded border border-[#0f766e] bg-[#eef7f5] px-3 py-1.5 text-xs font-medium text-[#0f766e] hover:bg-[#dfeeea] disabled:opacity-50"
+                      className="rounded border border-[#0f766e] bg-[#eef7f5] px-3 py-1.5 text-xs font-medium text-[#0f766e] hover:bg-[#dfeeea] disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#0f766e]"
                     >
                       Load in llama.cpp
                     </button>

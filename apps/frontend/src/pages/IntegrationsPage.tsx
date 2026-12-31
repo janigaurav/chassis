@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import {
   activateAlias,
   createAlias,
@@ -34,6 +34,18 @@ export function IntegrationsPage({
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [guide, setGuide] = useState<ClientGuide>("opencode");
+
+  useEffect(() => {
+    if (models.length === 0) {
+      if (selectedModelId) {
+        setSelectedModelId("");
+      }
+      return;
+    }
+    if (!models.some((m) => m.id === selectedModelId)) {
+      setSelectedModelId(models[0].id);
+    }
+  }, [models, selectedModelId]);
 
   const gatewayUrl = apiKeyInfo?.gateway_url ?? "http://127.0.0.1:4000/v1";
   const displayKey = revealedKey ?? "<YOUR_LOCAL_API_KEY>";
@@ -172,7 +184,7 @@ export function IntegrationsPage({
       case "cline":
         return `API Provider: OpenAI Compatible\nBase URL: ${gatewayUrl}\nAPI Key: ${displayKey}\nModel ID: ${primaryAlias}`;
       case "curl":
-        return `curl ${gatewayUrl}/chat/completions \\\n  -H "Content-Type: application/json" \\\n  -H "Authorization: Bearer ${displayKey}" \\\n  -d '{\n    "model": "${primaryAlias}",\n    "messages": [{"role": "user", "content": "Write a Python add(a, b) function."}],\n    "stream": true\n  }'`;
+        return `curl -sS ${gatewayUrl}/chat/completions -H "Content-Type: application/json" -H "Authorization: Bearer ${displayKey}" -d '{"model":"${primaryAlias}","messages":[{"role":"user","content":"Write a Python add(a, b) function."}],"stream":true}'`;
       case "claude":
         return `Claude Code requires Anthropic Messages API (/v1/messages) compatibility.\nChassis currently exposes OpenAI /v1/chat/completions only.\nDo not expect direct Claude Code support until an Anthropic compatibility layer is added.`;
     }
@@ -355,8 +367,9 @@ export function IntegrationsPage({
                   </button>
                   <button
                     type="button"
+                    aria-label={`Delete alias ${item.alias}`}
                     onClick={() => void handleDelete(item.id)}
-                    className="rounded border border-[#d6d2c9] bg-white px-3 py-1.5 text-xs font-medium text-[#5a606b] hover:bg-[#f2f0ea]"
+                    className="rounded border border-[#d6d2c9] bg-white px-3 py-1.5 text-xs font-medium text-[#5a606b] hover:bg-[#f2f0ea] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#0f766e]"
                   >
                     Delete
                   </button>
@@ -384,8 +397,9 @@ export function IntegrationsPage({
               <button
                 key={id}
                 type="button"
+                aria-pressed={guide === id}
                 onClick={() => setGuide(id)}
-                className={`rounded border px-2.5 py-1 text-xs font-medium ${
+                className={`rounded border px-2.5 py-1 text-xs font-medium focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#0f766e] ${
                   guide === id
                     ? "border-[#0f766e] bg-[#eef7f5] text-[#0f766e]"
                     : "border-[#d6d2c9] bg-white text-[#424852]"

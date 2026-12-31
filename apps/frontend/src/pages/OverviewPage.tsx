@@ -7,6 +7,7 @@ interface OverviewPageProps {
   info: SystemInfo | null;
   runtimes: RuntimeItem[];
   recentRequests: GatewayRequestItem[];
+  gatewayUrl?: string;
   refreshing: boolean;
   lastUpdated: string | null;
   error: string | null;
@@ -18,6 +19,7 @@ export function OverviewPage({
   info,
   runtimes,
   recentRequests,
+  gatewayUrl = "http://127.0.0.1:4000/v1",
   refreshing,
   lastUpdated,
   error,
@@ -158,8 +160,8 @@ export function OverviewPage({
           <h2 className="text-sm font-semibold text-[#16181d]">Recent Gateway Requests</h2>
           {recentRequests.length === 0 ? (
             <p className="mt-3 text-sm text-[#5a606b]">
-              No requests routed through 127.0.0.1:4000/v1 yet. Create an alias in API &
-              Integrations to connect a coding agent.
+              No requests routed through {gatewayUrl.replace(/^https?:\/\//, "")} yet. Create an
+              alias in API & Integrations to connect a coding agent.
             </p>
           ) : (
             <div className="mt-3 divide-y divide-[#f0ede6] text-xs">
