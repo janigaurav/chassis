@@ -145,6 +145,16 @@ export interface RuntimeInstanceItem {
   log_path: string | null;
 }
 
+export interface RuntimeCapabilities {
+  streaming: boolean;
+  tool_calling: boolean;
+  vision: boolean;
+  reasoning: boolean;
+  embeddings: boolean;
+  cancellation: boolean;
+  managed_lifecycle: boolean;
+}
+
 export interface RuntimeItem {
   id: string;
   name: string;
@@ -158,6 +168,7 @@ export interface RuntimeItem {
   available: boolean;
   devices: LlamaDevice[];
   backends: string[];
+  capabilities?: RuntimeCapabilities | null;
   active_instance: RuntimeInstanceItem | null;
   recent_instances: RuntimeInstanceItem[];
 }

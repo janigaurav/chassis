@@ -18,6 +18,7 @@ from app.core.exceptions import ChassisError
 from app.hardware import parse_llama_devices
 from app.runtimes.base import (
     RuntimeAdapter,
+    RuntimeCapabilities,
     RuntimeHealth,
     RuntimeInfo,
     RuntimeInstanceHandle,
@@ -284,10 +285,26 @@ class LlamaCppAdapter(RuntimeAdapter):
             logger.warning("llama-server probe %s failed: %s", query_args, exc)
             return ""
 
+    def get_capabilities(self) -> RuntimeCapabilities:
+        return RuntimeCapabilities(
+            streaming=True,
+            tool_calling=True,
+            vision=True,
+            reasoning=True,
+            embeddings=True,
+            cancellation=True,
+            managed_lifecycle=True,
+        )
+
     def detect(self) -> RuntimeInfo:
         executable = find_llama_server(self.configured_executable)
         if executable is None:
-            return RuntimeInfo(name="llama.cpp", type="llama.cpp", available=False)
+            return RuntimeInfo(
+                name="llama.cpp",
+                type="llama.cpp",
+                available=False,
+                capabilities=self.get_capabilities(),
+            )
 
         version_out = self._run_probe(executable, ["--version"])
         version, build = parse_version_output(version_out)
@@ -312,6 +329,7 @@ class LlamaCppAdapter(RuntimeAdapter):
             devices=devices,
             backends=backends,
             supported_flags=sorted(supported_flags),
+            capabilities=self.get_capabilities(),
         )
 
     def get_version(self) -> str:

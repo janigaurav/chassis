@@ -24,6 +24,30 @@ class RuntimeState(StrEnum):
 
 
 @dataclass
+class RuntimeCapabilities:
+    """Declared runtime capabilities used for UI clarity and future routing."""
+
+    streaming: bool = True
+    tool_calling: bool = False
+    vision: bool = False
+    reasoning: bool = False
+    embeddings: bool = False
+    cancellation: bool = True
+    managed_lifecycle: bool = False
+
+    def to_dict(self) -> dict[str, bool]:
+        return {
+            "streaming": self.streaming,
+            "tool_calling": self.tool_calling,
+            "vision": self.vision,
+            "reasoning": self.reasoning,
+            "embeddings": self.embeddings,
+            "cancellation": self.cancellation,
+            "managed_lifecycle": self.managed_lifecycle,
+        }
+
+
+@dataclass
 class RuntimeInfo:
     name: str
     type: str
@@ -35,6 +59,7 @@ class RuntimeInfo:
     devices: list[dict[str, Any]] = field(default_factory=list)
     backends: list[str] = field(default_factory=lambda: ["cpu"])
     supported_flags: list[str] = field(default_factory=list)
+    capabilities: RuntimeCapabilities = field(default_factory=RuntimeCapabilities)
 
 
 def format_url_host(host: str) -> str:
@@ -151,3 +176,7 @@ class RuntimeAdapter(ABC):
     def get_auth_token(self, instance_id: str) -> str | None:
         """Return an upstream bearer token for an instance, if required."""
         return None
+
+    def get_capabilities(self) -> RuntimeCapabilities:
+        """Return the adapter's declared capability flags."""
+        return RuntimeCapabilities()

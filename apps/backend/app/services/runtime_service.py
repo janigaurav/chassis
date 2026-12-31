@@ -505,6 +505,10 @@ class RuntimeManager:
                 self._refresh_instance_health(db, active_instance)
 
             info = self._get_runtime_info(rt)
+            try:
+                adapter_caps = self._adapter_for(rt.type).get_capabilities().to_dict()
+            except RuntimeServiceError:
+                adapter_caps = None
             result.append(
                 {
                     "id": rt.id,
@@ -519,6 +523,9 @@ class RuntimeManager:
                     "available": info.available if info else bool(rt.executable_path),
                     "devices": info.devices if info else [],
                     "backends": info.backends if info else ["cpu"],
+                    "capabilities": (
+                        info.capabilities.to_dict() if info is not None else adapter_caps
+                    ),
                     "active_instance": (
                         self._serialize_instance(
                             db,

@@ -216,3 +216,21 @@ def test_persisted_disable_blocks_llama_start(test_config: ChassisConfig) -> Non
         )
         assert res.status_code == 400
         assert "disabled" in res.json()["detail"]
+
+
+def test_adapter_capabilities_declared(test_config: ChassisConfig) -> None:
+    app = create_app(test_config)
+    with TestClient(app) as client:
+        runtimes = client.get("/api/v1/runtimes").json()["runtimes"]
+        llama = next(item for item in runtimes if item["type"] == "llama.cpp")
+        caps = llama["capabilities"]
+        assert caps["streaming"] is True
+        assert caps["tool_calling"] is True
+        assert caps["vision"] is True
+        assert caps["managed_lifecycle"] is True
+
+        remote_caps = app.state.runtime_manager.remote_openai.get_capabilities().to_dict()
+        assert remote_caps["streaming"] is True
+        assert remote_caps["tool_calling"] is True
+        assert remote_caps["vision"] is False
+        assert remote_caps["managed_lifecycle"] is False

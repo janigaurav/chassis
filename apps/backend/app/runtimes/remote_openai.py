@@ -14,6 +14,7 @@ import httpx
 from app.core.exceptions import ChassisError
 from app.runtimes.base import (
     RuntimeAdapter,
+    RuntimeCapabilities,
     RuntimeHealth,
     RuntimeInfo,
     RuntimeInstanceHandle,
@@ -122,6 +123,17 @@ class RemoteOpenAIAdapter(RuntimeAdapter):
         self._handles: dict[str, RuntimeInstanceHandle] = {}
         self._secrets: dict[str, str] = {}
 
+    def get_capabilities(self) -> RuntimeCapabilities:
+        return RuntimeCapabilities(
+            streaming=True,
+            tool_calling=True,
+            vision=False,
+            reasoning=True,
+            embeddings=False,
+            cancellation=True,
+            managed_lifecycle=False,
+        )
+
     def detect(self) -> RuntimeInfo:
         return RuntimeInfo(
             name="remote_openai",
@@ -129,6 +141,7 @@ class RemoteOpenAIAdapter(RuntimeAdapter):
             available=False,
             version=None,
             backends=["remote"],
+            capabilities=self.get_capabilities(),
         )
 
     def get_version(self) -> str:
