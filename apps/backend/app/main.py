@@ -7,8 +7,9 @@ import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Annotated, Any
+from urllib.parse import urlparse
 
-from fastapi import Depends, FastAPI, HTTPException, status
+from fastapi import Depends, FastAPI, HTTPException, Request, status
 from fastapi.responses import FileResponse, JSONResponse
 from sqlalchemy.orm import Session
 
@@ -26,6 +27,22 @@ from app.services.runtime_service import RuntimeManager
 from app.services.system_service import check_database_health
 
 logger = logging.getLogger("chassis.app")
+
+_LOCAL_HOST_HEADERS = frozenset({"127.0.0.1", "localhost", "::1", "testserver"})
+_LOCAL_ORIGIN_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+_MUTATING_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+_VITE_DEV_PORT = 5173
+
+
+def _parse_host_header(raw_host: str) -> tuple[str | None, int | None]:
+    cleaned = raw_host.strip()
+    if not cleaned:
+        return None, None
+    parsed = urlparse(f"http://{cleaned}")
+    try:
+        return (parsed.hostname.lower() if parsed.hostname else None), parsed.port
+    except ValueError:
+        return None, None
 
 
 def create_app(config: ChassisConfig | None = None) -> FastAPI:
@@ -85,6 +102,48 @@ def create_app(config: ChassisConfig | None = None) -> FastAPI:
         version=__version__,
         lifespan=lifespan,
     )
+
+    @app.middleware("http")
+    async def local_origin_guard(request: Request, call_next: Any) -> Any:
+        if (
+            not resolved_config.security.external_access
+            and request.url.path.startswith("/api/")
+        ):
+            raw_host = request.headers.get("host")
+            host_name, host_port = _parse_host_header(raw_host) if raw_host else (None, None)
+            if raw_host and host_name not in _LOCAL_HOST_HEADERS:
+                return JSONResponse(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    content={"detail": "Forbidden non-local Host header."},
+                )
+
+            if request.method in _MUTATING_METHODS:
+                origin = request.headers.get("origin")
+                if origin is not None:
+                    parsed_origin = urlparse(origin.strip())
+                    try:
+                        origin_host = (
+                            parsed_origin.hostname.lower() if parsed_origin.hostname else None
+                        )
+                        origin_port = parsed_origin.port
+                    except ValueError:
+                        origin_host, origin_port = None, None
+                    if origin_port is None:
+                        origin_port = 443 if parsed_origin.scheme == "https" else 80
+                    allowed_ports = {resolved_config.app.port, _VITE_DEV_PORT}
+                    if host_port is not None:
+                        allowed_ports.add(host_port)
+                    if (
+                        parsed_origin.scheme not in ("http", "https")
+                        or origin_host not in _LOCAL_ORIGIN_HOSTS
+                        or origin_port not in allowed_ports
+                    ):
+                        return JSONResponse(
+                            status_code=status.HTTP_403_FORBIDDEN,
+                            content={"detail": "Forbidden cross-origin request to control API."},
+                        )
+
+        return await call_next(request)
 
     @app.get("/health", tags=["health"])
     def health() -> dict[str, str]:

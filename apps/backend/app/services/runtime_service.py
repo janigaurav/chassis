@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import os
 import socket
+import threading
 import time
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -199,6 +200,16 @@ class RuntimeManager:
         self._last_info: dict[str, RuntimeInfo] = {}
         self._recovery_by_runtime: dict[str, _RecoveryState] = {}
         self._user_stopped_instances: set[str] = set()
+        self._locks_guard = threading.Lock()
+        self._runtime_locks: dict[str, threading.RLock] = {}
+
+    def _get_runtime_lock(self, runtime_id: str) -> threading.RLock:
+        with self._locks_guard:
+            lock = self._runtime_locks.get(runtime_id)
+            if lock is None:
+                lock = threading.RLock()
+                self._runtime_locks[runtime_id] = lock
+            return lock
 
     def _adapter_for(self, runtime_type: str) -> RuntimeAdapter:
         if runtime_type == "llama.cpp":
@@ -730,6 +741,21 @@ class RuntimeManager:
         params: StartRuntimeParams,
         reset_recovery: bool = True,
     ) -> dict[str, Any]:
+        with self._get_runtime_lock(runtime_id):
+            return self._start_instance_unlocked(
+                db,
+                runtime_id,
+                params,
+                reset_recovery=reset_recovery,
+            )
+
+    def _start_instance_unlocked(
+        self,
+        db: Session,
+        runtime_id: str,
+        params: StartRuntimeParams,
+        reset_recovery: bool = True,
+    ) -> dict[str, Any]:
         if reset_recovery:
             self._recovery_by_runtime.pop(runtime_id, None)
         runtime = db.get(Runtime, runtime_id)
@@ -1108,23 +1134,24 @@ class RuntimeManager:
         runtime_id: str,
         instance_id: str | None = None,
     ) -> dict[str, Any]:
-        instance = self._resolve_target_instance(
-            db, runtime_id, instance_id=instance_id, active_only=instance_id is None
-        )
-        runtime = db.get(Runtime, instance.runtime_id)
-        if runtime is not None:
-            adapter = self._adapter_for(runtime.type)
-            adapter.stop(
-                instance.id,
-                timeout_seconds=self.config.runtimes.llama_cpp.shutdown_timeout_seconds,
+        with self._get_runtime_lock(runtime_id):
+            instance = self._resolve_target_instance(
+                db, runtime_id, instance_id=instance_id, active_only=instance_id is None
             )
-        self._user_stopped_instances.add(instance.id)
-        self._recovery_by_runtime.pop(instance.runtime_id, None)
-        instance.status = RuntimeState.STOPPED.value
-        db.commit()
-        db.refresh(instance)
-        model = db.get(Model, instance.model_id)
-        return self._serialize_instance(db, instance, model.name if model else None)
+            runtime = db.get(Runtime, instance.runtime_id)
+            if runtime is not None:
+                adapter = self._adapter_for(runtime.type)
+                adapter.stop(
+                    instance.id,
+                    timeout_seconds=self.config.runtimes.llama_cpp.shutdown_timeout_seconds,
+                )
+            self._user_stopped_instances.add(instance.id)
+            self._recovery_by_runtime.pop(instance.runtime_id, None)
+            instance.status = RuntimeState.STOPPED.value
+            db.commit()
+            db.refresh(instance)
+            model = db.get(Model, instance.model_id)
+            return self._serialize_instance(db, instance, model.name if model else None)
 
     def restart_instance(
         self,
@@ -1132,14 +1159,15 @@ class RuntimeManager:
         runtime_id: str,
         instance_id: str | None = None,
     ) -> dict[str, Any]:
-        previous = self._resolve_target_instance(
-            db, runtime_id, instance_id=instance_id, active_only=False
-        )
-        if previous.status in _ACTIVE_STATES:
-            self.stop_instance(db, runtime_id, previous.id)
+        with self._get_runtime_lock(runtime_id):
+            previous = self._resolve_target_instance(
+                db, runtime_id, instance_id=instance_id, active_only=False
+            )
+            if previous.status in _ACTIVE_STATES:
+                self.stop_instance(db, runtime_id, previous.id)
 
-        params = self._build_restart_params(previous)
-        return self.start_instance(db, runtime_id, params)
+            params = self._build_restart_params(previous)
+            return self.start_instance(db, runtime_id, params)
 
     def check_health(
         self,
