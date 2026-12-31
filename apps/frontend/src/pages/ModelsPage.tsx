@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { deleteModel, importModels } from "../services/api";
 import type { ModelItem } from "../types/system";
 import { formatBytes } from "../utils/format";
@@ -17,6 +17,13 @@ export function ModelsPage({
   onLoadModel,
 }: ModelsPageProps) {
   const [importPath, setImportPath] = useState(defaultModelsDir || "C:\\Models");
+  const [pathEdited, setPathEdited] = useState(false);
+
+  useEffect(() => {
+    if (!pathEdited && defaultModelsDir) {
+      setImportPath(defaultModelsDir);
+    }
+  }, [defaultModelsDir, pathEdited]);
   const [recursive, setRecursive] = useState(true);
   const [busy, setBusy] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
@@ -78,7 +85,10 @@ export function ModelsPage({
               id="gguf-import-path"
               type="text"
               value={importPath}
-              onChange={(e) => setImportPath(e.target.value)}
+              onChange={(e) => {
+                setPathEdited(true);
+                setImportPath(e.target.value);
+              }}
               placeholder="C:\Models"
               className="mt-1 w-full rounded border border-[#d6d2c9] bg-white px-3 py-2 font-mono text-sm text-[#16181d] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#0f766e]"
             />
