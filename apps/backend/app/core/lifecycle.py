@@ -56,7 +56,7 @@ def ensure_port_available(host: str, port: int) -> None:
 
 
 def stop_pid(pid_file: Path, timeout_seconds: float = 5.0) -> bool:
-    """Gracefully terminate a running Chassis process recorded in pid_file."""
+    """Gracefully terminate a running Chassis process and its managed children."""
     pid = read_running_pid(pid_file)
     if pid is None:
         remove_pid_file(pid_file)
@@ -64,20 +64,45 @@ def stop_pid(pid_file: Path, timeout_seconds: float = 5.0) -> bool:
 
     try:
         proc = psutil.Process(pid)
+        children = proc.children(recursive=True)
     except psutil.NoSuchProcess:
         remove_pid_file(pid_file)
         return False
 
-    try:
-        os.kill(pid, signal.SIGTERM)
-    except OSError:
+    if os.name == "nt":
+        # Windows SIGTERM hard-terminates the parent without running lifespan cleanup,
+        # so terminate child runtimes (e.g., llama-server) before terminating the parent.
+        for child in children:
+            try:
+                child.terminate()
+            except psutil.NoSuchProcess:
+                pass
+        _, alive_children = psutil.wait_procs(children, timeout=3.0)
+        for child in alive_children:
+            try:
+                child.kill()
+            except psutil.NoSuchProcess:
+                pass
         proc.terminate()
+    else:
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except OSError:
+            proc.terminate()
 
     try:
         proc.wait(timeout=timeout_seconds)
     except psutil.TimeoutExpired:
         proc.kill()
         proc.wait(timeout=2.0)
+
+    if os.name != "nt" and children:
+        _, alive_children = psutil.wait_procs(children, timeout=2.0)
+        for child in alive_children:
+            try:
+                child.kill()
+            except psutil.NoSuchProcess:
+                pass
 
     remove_pid_file(pid_file)
     return True
