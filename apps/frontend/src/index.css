@@ -17,4 +17,16 @@
   .font-mono {
     font-family: var(--font-mono);
   }
+
+  button:not(:disabled) {
+    cursor: pointer;
+  }
+
+  button:disabled {
+    cursor: not-allowed;
+  }
+
+  button:not(:disabled):active {
+    transform: translateY(0.5px);
+  }
 }

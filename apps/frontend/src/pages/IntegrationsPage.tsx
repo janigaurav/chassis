@@ -28,6 +28,8 @@ export function IntegrationsPage({
   const [aliasName, setAliasName] = useState("coding-fast");
   const [selectedModelId, setSelectedModelId] = useState(models[0]?.id ?? "");
   const [busy, setBusy] = useState(false);
+  const [activatingId, setActivatingId] = useState<string | null>(null);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [revealedKey, setRevealedKey] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -62,6 +64,7 @@ export function IntegrationsPage({
     setError(null);
     setNotice(null);
     setBusy(true);
+    setActivatingId(aliasId);
     try {
       const res = await activateAlias(aliasId);
       setNotice(`Alias '${res.alias.alias}' is ready on ${res.alias.endpoint ?? "backend"}.`);
@@ -70,6 +73,7 @@ export function IntegrationsPage({
       setError(err instanceof Error ? err.message : "Failed to activate alias.");
     } finally {
       setBusy(false);
+      setActivatingId(null);
     }
   }
 
@@ -108,10 +112,12 @@ export function IntegrationsPage({
     }
   }
 
-  async function copyText(text: string, label: string) {
+  async function copyText(text: string, label: string, tag: string) {
     try {
       await navigator.clipboard.writeText(text);
       setNotice(`Copied ${label}.`);
+      setCopiedKey(tag);
+      setTimeout(() => setCopiedKey((cur) => (cur === tag ? null : cur)), 1500);
     } catch {
       setError("Clipboard copy failed in this browser context.");
     }
@@ -205,10 +211,10 @@ export function IntegrationsPage({
               </code>
               <button
                 type="button"
-                onClick={() => void copyText(gatewayUrl, "Base URL")}
+                onClick={() => void copyText(gatewayUrl, "Base URL", "url")}
                 className="rounded border border-[#d6d2c9] bg-white px-3 py-2 text-xs font-medium text-[#16181d] hover:bg-[#f2f0ea]"
               >
-                Copy
+                {copiedKey === "url" ? "Copied!" : "Copy"}
               </button>
             </div>
           </div>
@@ -224,10 +230,10 @@ export function IntegrationsPage({
               {revealedKey ? (
                 <button
                   type="button"
-                  onClick={() => void copyText(revealedKey, "API key")}
+                  onClick={() => void copyText(revealedKey, "API key", "key")}
                   className="rounded border border-[#d6d2c9] bg-white px-3 py-2 text-xs font-medium text-[#16181d] hover:bg-[#f2f0ea]"
                 >
-                  Copy
+                  {copiedKey === "key" ? "Copied!" : "Copy"}
                 </button>
               ) : (
                 <button
@@ -341,7 +347,7 @@ export function IntegrationsPage({
                     onClick={() => void handleActivate(item.id)}
                     className="rounded border border-[#0f766e] bg-[#eef7f5] px-3 py-1.5 text-xs font-medium text-[#0f766e] hover:bg-[#dfeeea] disabled:opacity-50"
                   >
-                    Activate
+                    {activatingId === item.id ? "Activating..." : "Activate"}
                   </button>
                   <button
                     type="button"
@@ -392,10 +398,10 @@ export function IntegrationsPage({
         </pre>
         <button
           type="button"
-          onClick={() => void copyText(snippet, "configuration snippet")}
+          onClick={() => void copyText(snippet, "configuration snippet", "snippet")}
           className="rounded border border-[#d6d2c9] bg-white px-3 py-1.5 text-xs font-medium text-[#16181d] hover:bg-[#f2f0ea]"
         >
-          Copy snippet
+          {copiedKey === "snippet" ? "Copied!" : "Copy snippet"}
         </button>
       </section>
     </div>

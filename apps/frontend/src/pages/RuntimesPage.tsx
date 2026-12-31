@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
+  checkRuntimeHealth,
   detectRuntimes,
   restartRuntime,
   startRuntime,
@@ -13,7 +14,7 @@ interface RuntimesPageProps {
   models: ModelItem[];
   presets: LlamaPresetItem[];
   preselectedModelId: string | null;
-  onRefresh: () => void;
+  onRefresh: () => Promise<void>;
   onOpenLogs: () => void;
 }
 
@@ -37,7 +38,8 @@ export function RuntimesPage({
   const [reasoning, setReasoning] = useState<"" | "on" | "off" | "auto">("");
   const [saveProfile, setSaveProfile] = useState<boolean>(false);
 
-  const [busy, setBusy] = useState(false);
+  const [busyAction, setBusyAction] = useState<string | null>(null);
+  const busy = busyAction !== null;
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -93,7 +95,7 @@ export function RuntimesPage({
   );
 
   function getLaunchButtonLabel(): string {
-    if (busy) {
+    if (busyAction === "start") {
       return active ? "Switching..." : "Starting...";
     }
     if (isSameModelActive && active) {
@@ -117,7 +119,7 @@ export function RuntimesPage({
     }
     if (active.status === "starting" || active.status === "loading") {
       const timer = setInterval(() => {
-        onRefresh();
+        void onRefresh();
       }, 1500);
       return () => clearInterval(timer);
     }
@@ -126,15 +128,42 @@ export function RuntimesPage({
   async function handleDetect() {
     setError(null);
     setNotice(null);
-    setBusy(true);
+    setBusyAction("detect");
     try {
-      await detectRuntimes();
-      setNotice("Runtime detection completed.");
-      onRefresh();
+      const res = await detectRuntimes();
+      const detected = res.runtimes.find((rt) => rt.type === "llama.cpp");
+      setNotice(
+        detected?.available
+          ? `Detected llama.cpp ${detected.version ?? ""} (${detected.devices.length} device(s)).`
+          : "Detection finished: llama-server not found on PATH.",
+      );
+      await onRefresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to detect runtimes.");
     } finally {
-      setBusy(false);
+      setBusyAction(null);
+    }
+  }
+
+  async function handleCheckHealth() {
+    if (!llama || !active) {
+      return;
+    }
+    setError(null);
+    setNotice(null);
+    setBusyAction("health");
+    try {
+      const res = await checkRuntimeHealth(llama.id, active.id);
+      await onRefresh();
+      setNotice(
+        `Health check: ${res.state}${res.pid ? ` (PID ${res.pid})` : ""}${
+          res.detail && res.detail !== res.state ? ` — ${res.detail}` : ""
+        }`,
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Health check failed.");
+    } finally {
+      setBusyAction(null);
     }
   }
 
@@ -150,7 +179,7 @@ export function RuntimesPage({
     setError(null);
     setNotice(null);
     setProbeReply(null);
-    setBusy(true);
+    setBusyAction("start");
     try {
       await startRuntime(llama.id, {
         model_id: selectedModelId,
@@ -166,11 +195,11 @@ export function RuntimesPage({
         save_profile: saveProfile,
       });
       setNotice("llama-server launch initiated.");
-      onRefresh();
+      await onRefresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to start runtime.");
     } finally {
-      setBusy(false);
+      setBusyAction(null);
     }
   }
 
@@ -180,15 +209,15 @@ export function RuntimesPage({
     }
     setError(null);
     setNotice(null);
-    setBusy(true);
+    setBusyAction("stop");
     try {
       await stopRuntime(llama.id, active.id);
       setNotice("Runtime stopped cleanly.");
-      onRefresh();
+      await onRefresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to stop runtime.");
     } finally {
-      setBusy(false);
+      setBusyAction(null);
     }
   }
 
@@ -198,15 +227,15 @@ export function RuntimesPage({
     }
     setError(null);
     setNotice(null);
-    setBusy(true);
+    setBusyAction("restart");
     try {
       await restartRuntime(llama.id, active.id);
       setNotice("Runtime restarting.");
-      onRefresh();
+      await onRefresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to restart runtime.");
     } finally {
-      setBusy(false);
+      setBusyAction(null);
     }
   }
 
@@ -242,9 +271,9 @@ export function RuntimesPage({
           type="button"
           onClick={() => void handleDetect()}
           disabled={busy}
-          className="rounded border border-[#d6d2c9] bg-white px-3 py-1.5 text-sm font-medium text-[#16181d] hover:bg-[#f2f0ea]"
+          className="rounded border border-[#d6d2c9] bg-white px-3 py-1.5 text-sm font-medium text-[#16181d] hover:bg-[#f2f0ea] disabled:opacity-60"
         >
-          Re-detect runtimes
+          {busyAction === "detect" ? "Detecting..." : "Re-detect runtimes"}
         </button>
       </header>
 
@@ -323,26 +352,27 @@ export function RuntimesPage({
                   <div className="flex flex-wrap gap-2">
                     <button
                       type="button"
-                      onClick={() => onRefresh()}
-                      className="rounded border border-[#d6d2c9] bg-white px-3 py-1.5 text-xs font-medium text-[#16181d] hover:bg-[#f2f0ea]"
+                      disabled={busy}
+                      onClick={() => void handleCheckHealth()}
+                      className="rounded border border-[#d6d2c9] bg-white px-3 py-1.5 text-xs font-medium text-[#16181d] hover:bg-[#f2f0ea] disabled:opacity-60"
                     >
-                      Check health
+                      {busyAction === "health" ? "Checking..." : "Check health"}
                     </button>
                     <button
                       type="button"
                       disabled={busy}
                       onClick={() => void handleRestart()}
-                      className="rounded border border-[#d6d2c9] bg-white px-3 py-1.5 text-xs font-medium text-[#16181d] hover:bg-[#f2f0ea]"
+                      className="rounded border border-[#d6d2c9] bg-white px-3 py-1.5 text-xs font-medium text-[#16181d] hover:bg-[#f2f0ea] disabled:opacity-60"
                     >
-                      Restart
+                      {busyAction === "restart" ? "Restarting..." : "Restart"}
                     </button>
                     <button
                       type="button"
                       disabled={busy}
                       onClick={() => void handleStop()}
-                      className="rounded border border-[#e7c6c2] bg-[#fdf2f0] px-3 py-1.5 text-xs font-medium text-[#9f2d20] hover:bg-[#fae4e0]"
+                      className="rounded border border-[#e7c6c2] bg-[#fdf2f0] px-3 py-1.5 text-xs font-medium text-[#9f2d20] hover:bg-[#fae4e0] disabled:opacity-60"
                     >
-                      Stop
+                      {busyAction === "stop" ? "Stopping..." : "Stop"}
                     </button>
                     <button
                       type="button"

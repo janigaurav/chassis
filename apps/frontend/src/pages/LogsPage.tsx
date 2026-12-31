@@ -10,9 +10,12 @@ export function LogsPage({ runtimes }: LogsPageProps) {
   const llama = runtimes.find((rt) => rt.type === "llama.cpp") ?? runtimes[0] ?? null;
   const [source, setSource] = useState<"runtime" | "system">("runtime");
   const [logs, setLogs] = useState<LogsResponse | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [lastUpdated, setLastUpdated] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const loadLogs = useCallback(async () => {
+    setLoading(true);
     setError(null);
     try {
       if (source === "runtime" && llama) {
@@ -20,9 +23,12 @@ export function LogsPage({ runtimes }: LogsPageProps) {
       } else {
         setLogs(await fetchSystemLogs(150));
       }
+      setLastUpdated(new Date().toLocaleTimeString());
     } catch (err) {
       setLogs(null);
       setError(err instanceof Error ? err.message : "No logs available yet.");
+    } finally {
+      setLoading(false);
     }
   }, [source, llama]);
 
@@ -65,11 +71,15 @@ export function LogsPage({ runtimes }: LogsPageProps) {
           </button>
           <button
             type="button"
+            disabled={loading}
             onClick={() => void loadLogs()}
-            className="rounded border border-[#d6d2c9] bg-white px-3 py-1.5 text-xs font-medium text-[#16181d] hover:bg-[#f2f0ea]"
+            className="rounded border border-[#d6d2c9] bg-white px-3 py-1.5 text-xs font-medium text-[#16181d] hover:bg-[#f2f0ea] disabled:opacity-60"
           >
-            Refresh
+            {loading ? "Refreshing..." : "Refresh"}
           </button>
+          {lastUpdated ? (
+            <span className="font-mono text-xs text-[#666d78]">{lastUpdated}</span>
+          ) : null}
         </div>
       </header>
 

@@ -44,9 +44,12 @@ export function App() {
   const [apiKeyInfo, setApiKeyInfo] = useState<ApiKeyInfo | null>(null);
   const [recentRequests, setRecentRequests] = useState<GatewayRequestItem[]>([]);
   const [preselectedModelId, setPreselectedModelId] = useState<string | null>(null);
+  const [refreshing, setRefreshing] = useState<boolean>(false);
+  const [lastUpdated, setLastUpdated] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const loadData = useCallback(async () => {
+    setRefreshing(true);
     try {
       const [
         healthRes,
@@ -78,9 +81,12 @@ export function App() {
       setAliases(aliasesRes.aliases);
       setApiKeyInfo(keyRes);
       setRecentRequests(reqsRes.requests);
+      setLastUpdated(new Date().toLocaleTimeString());
       setError(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to connect to Chassis backend.");
+    } finally {
+      setRefreshing(false);
     }
   }, []);
 
@@ -109,8 +115,10 @@ export function App() {
           info={info}
           runtimes={runtimes}
           recentRequests={recentRequests}
+          refreshing={refreshing}
+          lastUpdated={lastUpdated}
           error={error}
-          onRefresh={() => void loadData()}
+          onRefresh={() => loadData()}
         />
       ) : null}
 
@@ -119,7 +127,7 @@ export function App() {
           models={models}
           defaultModelsDir={settingsData?.config.storage.models_directory ?? "models"}
           defaultPresetsFile={settingsData?.config.runtimes.llama_cpp.presets_file ?? ""}
-          onRefresh={() => void loadData()}
+          onRefresh={() => loadData()}
           onLoadModel={handleLoadModelInRuntime}
         />
       ) : null}
@@ -130,7 +138,7 @@ export function App() {
           models={models}
           presets={presets}
           preselectedModelId={preselectedModelId}
-          onRefresh={() => void loadData()}
+          onRefresh={() => loadData()}
           onOpenLogs={() => setActiveSection("logs")}
         />
       ) : null}
@@ -140,7 +148,7 @@ export function App() {
           aliases={aliases}
           models={models}
           apiKeyInfo={apiKeyInfo}
-          onRefresh={() => void loadData()}
+          onRefresh={() => loadData()}
           onApiKeyUpdated={(next) => setApiKeyInfo(next)}
         />
       ) : null}
@@ -148,7 +156,7 @@ export function App() {
       {activeSection === "hardware" ? <HardwarePage info={info} /> : null}
 
       {activeSection === "settings" ? (
-        <SettingsPage settingsData={settingsData} onUpdated={() => void loadData()} />
+        <SettingsPage settingsData={settingsData} onUpdated={() => loadData()} />
       ) : null}
 
       {activeSection === "logs" ? <LogsPage runtimes={runtimes} /> : null}

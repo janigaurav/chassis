@@ -189,6 +189,12 @@ describe("App", () => {
     expect(screen.getByText("System Overview")).toBeInTheDocument();
     expect(screen.getByText("Localhost Only")).toBeInTheDocument();
 
+    fireEvent.click(screen.getByRole("button", { name: "Refresh status" }));
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Refreshed" })).toBeInTheDocument();
+    });
+    expect(screen.getByText(/^Updated /)).toBeInTheDocument();
+
     fireEvent.click(screen.getByRole("button", { name: /^API & Integrations$/i }));
     await waitFor(() => {
       expect(screen.getByText("Gateway Endpoint & Local Key")).toBeInTheDocument();

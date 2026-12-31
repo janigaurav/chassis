@@ -166,6 +166,21 @@ export function fetchRuntimeLogs(runtimeId: string, lines = 120): Promise<LogsRe
   return requestJson<LogsResponse>(`/api/v1/runtimes/${runtimeId}/logs?lines=${lines}`);
 }
 
+export function checkRuntimeHealth(
+  runtimeId: string,
+  instanceId?: string,
+): Promise<{
+  instance_id: string;
+  state: string;
+  http_status: number | null;
+  detail: string | null;
+  pid: number | null;
+  port: number | null;
+}> {
+  const qs = instanceId ? `?instance_id=${encodeURIComponent(instanceId)}` : "";
+  return requestJson(`/api/v1/runtimes/${runtimeId}/health${qs}`);
+}
+
 export function testRuntimeCompletion(
   runtimeId: string,
   prompt: string,

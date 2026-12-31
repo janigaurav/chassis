@@ -1,3 +1,4 @@
+import { useState } from "react";
 import type { GatewayRequestItem, RuntimeItem, SystemHealth, SystemInfo } from "../types/system";
 import { formatBytes } from "../utils/format";
 
@@ -6,8 +7,10 @@ interface OverviewPageProps {
   info: SystemInfo | null;
   runtimes: RuntimeItem[];
   recentRequests: GatewayRequestItem[];
+  refreshing: boolean;
+  lastUpdated: string | null;
   error: string | null;
-  onRefresh: () => void;
+  onRefresh: () => Promise<void>;
 }
 
 export function OverviewPage({
@@ -15,11 +18,21 @@ export function OverviewPage({
   info,
   runtimes,
   recentRequests,
+  refreshing,
+  lastUpdated,
   error,
   onRefresh,
 }: OverviewPageProps) {
+  const [justRefreshed, setJustRefreshed] = useState(false);
   const llama = runtimes.find((rt) => rt.type === "llama.cpp") ?? null;
   const active = llama?.active_instance ?? null;
+
+  async function handleRefresh() {
+    setJustRefreshed(false);
+    await onRefresh();
+    setJustRefreshed(true);
+    setTimeout(() => setJustRefreshed(false), 1800);
+  }
 
   return (
     <div className="space-y-6">
@@ -30,13 +43,19 @@ export function OverviewPage({
             Local-first control plane, OpenAI gateway status, active runtime, and host resources.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={onRefresh}
-          className="rounded border border-[#d6d2c9] bg-white px-3 py-1.5 text-sm font-medium text-[#16181d] hover:bg-[#f2f0ea] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0f766e]"
-        >
-          Refresh status
-        </button>
+        <div className="flex items-center gap-3">
+          {lastUpdated ? (
+            <span className="font-mono text-xs text-[#666d78]">Updated {lastUpdated}</span>
+          ) : null}
+          <button
+            type="button"
+            disabled={refreshing}
+            onClick={() => void handleRefresh()}
+            className="rounded border border-[#d6d2c9] bg-white px-3 py-1.5 text-sm font-medium text-[#16181d] hover:bg-[#f2f0ea] disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0f766e]"
+          >
+            {refreshing ? "Refreshing..." : justRefreshed ? "Refreshed" : "Refresh status"}
+          </button>
+        </div>
       </header>
 
       {error ? (
