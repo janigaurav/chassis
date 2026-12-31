@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import os
 import socket
+import time
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -174,6 +175,17 @@ def _persisted_int(value: Any, fallback: int) -> int:
         return fallback
 
 
+MAX_RECOVERY_ATTEMPTS = 3
+RECOVERY_BACKOFF_BASE_S = 2.0
+
+
+@dataclass
+class _RecoveryState:
+    attempts: int = 0
+    next_retry_at: float = 0.0
+    last_reason: str | None = None
+
+
 class RuntimeManager:
     """Coordinates runtime adapters with SQLite persistence."""
 
@@ -185,6 +197,8 @@ class RuntimeManager:
         )
         self.remote_openai = RemoteOpenAIAdapter(logs_dir=config.logs_dir)
         self._last_info: dict[str, RuntimeInfo] = {}
+        self._recovery_by_runtime: dict[str, _RecoveryState] = {}
+        self._user_stopped_instances: set[str] = set()
 
     def _adapter_for(self, runtime_type: str) -> RuntimeAdapter:
         if runtime_type == "llama.cpp":
@@ -526,6 +540,7 @@ class RuntimeManager:
                     "capabilities": (
                         info.capabilities.to_dict() if info is not None else adapter_caps
                     ),
+                    "recovery": self._serialize_recovery(rt.id),
                     "active_instance": (
                         self._serialize_instance(
                             db,
@@ -549,6 +564,105 @@ class RuntimeManager:
                 return item
         return None
 
+    def _serialize_recovery(self, runtime_id: str) -> dict[str, Any]:
+        state = self._recovery_by_runtime.get(runtime_id)
+        if state is None:
+            return {
+                "attempts": 0,
+                "max_attempts": MAX_RECOVERY_ATTEMPTS,
+                "exhausted": False,
+                "retry_in_seconds": 0.0,
+                "last_reason": None,
+            }
+        remaining = max(0.0, round(state.next_retry_at - time.monotonic(), 2))
+        return {
+            "attempts": state.attempts,
+            "max_attempts": MAX_RECOVERY_ATTEMPTS,
+            "exhausted": state.attempts >= MAX_RECOVERY_ATTEMPTS,
+            "retry_in_seconds": remaining,
+            "last_reason": state.last_reason,
+        }
+
+    def _build_restart_params(self, previous: RuntimeInstance) -> StartRuntimeParams:
+        cfg = previous.config_json or {}
+        return StartRuntimeParams(
+            model_id=previous.model_id,
+            preset_name=cfg.get("preset_name"),
+            ctx_size=cfg.get("ctx_size"),
+            n_gpu_layers=cfg.get("n_gpu_layers"),
+            parallel=cfg.get("parallel"),
+            flash_attn=cfg.get("flash_attn"),
+            cache_type_k=cfg.get("cache_type_k"),
+            cache_type_v=cfg.get("cache_type_v"),
+            device=cfg.get("device"),
+            threads=cfg.get("threads"),
+            fit=cfg.get("fit"),
+            fit_target=cfg.get("fit_target"),
+            fit_ctx=cfg.get("fit_ctx"),
+            mmproj_offload=cfg.get("mmproj_offload"),
+            image_max_tokens=cfg.get("image_max_tokens"),
+            reasoning=cfg.get("reasoning"),
+            embeddings=cfg.get("embeddings"),
+            pooling=cfg.get("pooling"),
+            temp=cfg.get("temp"),
+            top_p=cfg.get("top_p"),
+            top_k=cfg.get("top_k"),
+            min_p=cfg.get("min_p"),
+            presence_penalty=cfg.get("presence_penalty"),
+            repeat_penalty=cfg.get("repeat_penalty"),
+            spec_type=cfg.get("spec_type"),
+            spec_ngram_mod_n_match=cfg.get("spec_ngram_mod_n_match"),
+            spec_ngram_mod_n_min=cfg.get("spec_ngram_mod_n_min"),
+            spec_ngram_mod_n_max=cfg.get("spec_ngram_mod_n_max"),
+            jinja=cfg.get("jinja"),
+            remote_model_name=cfg.get("remote_model_name"),
+            replace_active=True,
+        )
+
+    def _maybe_recover_instance(
+        self,
+        db: Session,
+        instance: RuntimeInstance,
+        reason: str | None,
+    ) -> dict[str, Any] | None:
+        if instance.id in self._user_stopped_instances:
+            return None
+
+        state = self._recovery_by_runtime.setdefault(instance.runtime_id, _RecoveryState())
+        if state.attempts >= MAX_RECOVERY_ATTEMPTS:
+            base_err = reason or instance.last_error or "Process crashed"
+            instance.last_error = (
+                f"Auto-recovery exhausted after {MAX_RECOVERY_ATTEMPTS} attempts: {base_err}"
+            )
+            db.commit()
+            return None
+
+        now = time.monotonic()
+        if now < state.next_retry_at:
+            return None
+
+        state.attempts += 1
+        backoff_s = RECOVERY_BACKOFF_BASE_S * (2 ** (state.attempts - 1))
+        state.next_retry_at = now + backoff_s
+        state.last_reason = reason
+        logger.warning(
+            "Auto-recovering crashed llama.cpp instance=%s (attempt %d/%d, next backoff %.1fs)",
+            instance.id,
+            state.attempts,
+            MAX_RECOVERY_ATTEMPTS,
+            backoff_s,
+        )
+        try:
+            params = self._build_restart_params(instance)
+            return self.start_instance(db, instance.runtime_id, params, reset_recovery=False)
+        except ChassisError as exc:
+            instance.last_error = (
+                f"Auto-recovery attempt {state.attempts}/{MAX_RECOVERY_ATTEMPTS} "
+                f"failed: {exc.message}"
+            )
+            db.commit()
+            return None
+
     def _refresh_instance_health(self, db: Session, instance: RuntimeInstance) -> dict[str, Any]:
         runtime = db.get(Runtime, instance.runtime_id)
         runtime_type = runtime.type if runtime is not None else "llama.cpp"
@@ -566,6 +680,7 @@ class RuntimeManager:
                 "port": instance.port,
                 "exit_code": None,
             }
+        previous_status = instance.status
         health = adapter.health(instance.id)
         instance.status = health.state.value
         instance.last_health_check = datetime.now(UTC)
@@ -573,6 +688,31 @@ class RuntimeManager:
             instance.last_error = health.detail
         db.commit()
         db.refresh(instance)
+
+        if health.state == RuntimeState.READY:
+            self._recovery_by_runtime.pop(instance.runtime_id, None)
+        elif (
+            runtime_type == "llama.cpp"
+            and health.state == RuntimeState.FAILED
+            and previous_status in _ACTIVE_STATES
+        ):
+            recovered = self._maybe_recover_instance(db, instance, health.detail)
+            if recovered is not None:
+                return {
+                    "instance_id": recovered["id"],
+                    "state": RuntimeState.RESTARTING.value,
+                    "http_status": None,
+                    "detail": (
+                        f"Auto-recovered crashed instance "
+                        f"(attempt {self._recovery_by_runtime[instance.runtime_id].attempts}"
+                        f"/{MAX_RECOVERY_ATTEMPTS})"
+                    ),
+                    "pid": recovered["pid"],
+                    "port": recovered["port"],
+                    "exit_code": health.exit_code,
+                    "recovery": self._serialize_recovery(instance.runtime_id),
+                }
+
         return {
             "instance_id": instance.id,
             "state": health.state.value,
@@ -588,7 +728,10 @@ class RuntimeManager:
         db: Session,
         runtime_id: str,
         params: StartRuntimeParams,
+        reset_recovery: bool = True,
     ) -> dict[str, Any]:
+        if reset_recovery:
+            self._recovery_by_runtime.pop(runtime_id, None)
         runtime = db.get(Runtime, runtime_id)
         if runtime is None:
             raise RuntimeServiceError(f"Runtime '{runtime_id}' not found", code="runtime_not_found")
@@ -975,6 +1118,8 @@ class RuntimeManager:
                 instance.id,
                 timeout_seconds=self.config.runtimes.llama_cpp.shutdown_timeout_seconds,
             )
+        self._user_stopped_instances.add(instance.id)
+        self._recovery_by_runtime.pop(instance.runtime_id, None)
         instance.status = RuntimeState.STOPPED.value
         db.commit()
         db.refresh(instance)
@@ -990,43 +1135,10 @@ class RuntimeManager:
         previous = self._resolve_target_instance(
             db, runtime_id, instance_id=instance_id, active_only=False
         )
-        cfg = previous.config_json or {}
         if previous.status in _ACTIVE_STATES:
             self.stop_instance(db, runtime_id, previous.id)
 
-        params = StartRuntimeParams(
-            model_id=previous.model_id,
-            preset_name=cfg.get("preset_name"),
-            ctx_size=cfg.get("ctx_size"),
-            n_gpu_layers=cfg.get("n_gpu_layers"),
-            parallel=cfg.get("parallel"),
-            flash_attn=cfg.get("flash_attn"),
-            cache_type_k=cfg.get("cache_type_k"),
-            cache_type_v=cfg.get("cache_type_v"),
-            device=cfg.get("device"),
-            threads=cfg.get("threads"),
-            fit=cfg.get("fit"),
-            fit_target=cfg.get("fit_target"),
-            fit_ctx=cfg.get("fit_ctx"),
-            mmproj_offload=cfg.get("mmproj_offload"),
-            image_max_tokens=cfg.get("image_max_tokens"),
-            reasoning=cfg.get("reasoning"),
-            embeddings=cfg.get("embeddings"),
-            pooling=cfg.get("pooling"),
-            temp=cfg.get("temp"),
-            top_p=cfg.get("top_p"),
-            top_k=cfg.get("top_k"),
-            min_p=cfg.get("min_p"),
-            presence_penalty=cfg.get("presence_penalty"),
-            repeat_penalty=cfg.get("repeat_penalty"),
-            spec_type=cfg.get("spec_type"),
-            spec_ngram_mod_n_match=cfg.get("spec_ngram_mod_n_match"),
-            spec_ngram_mod_n_min=cfg.get("spec_ngram_mod_n_min"),
-            spec_ngram_mod_n_max=cfg.get("spec_ngram_mod_n_max"),
-            jinja=cfg.get("jinja"),
-            remote_model_name=cfg.get("remote_model_name"),
-            replace_active=True,
-        )
+        params = self._build_restart_params(previous)
         return self.start_instance(db, runtime_id, params)
 
     def check_health(
