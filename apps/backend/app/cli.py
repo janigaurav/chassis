@@ -93,30 +93,44 @@ async def _serve_dual_servers(config: ChassisConfig) -> None:
         raise
 
 
+def _format_url_host(host: str, for_client_probe: bool = False) -> str:
+    cleaned = host.strip()
+    if for_client_probe and cleaned in ("0.0.0.0", "::"):
+        return "127.0.0.1"
+    if ":" in cleaned and not cleaned.startswith("["):
+        return f"[{cleaned}]"
+    return cleaned
+
+
 def _cmd_start(args: argparse.Namespace) -> int:
     config = load_config(config_path=args.config)
     host_override = getattr(args, "host", None)
     port_override = getattr(args, "port", None)
     open_browser = getattr(args, "open", False)
 
-    if host_override:
+    if host_override is not None:
+        cleaned_host = host_override.strip()
+        if not cleaned_host:
+            raise ConfigurationError("app.host cannot be empty")
         local_hosts = ("127.0.0.1", "localhost", "::1")
-        if not config.security.external_access and host_override not in local_hosts:
+        if not config.security.external_access and cleaned_host not in local_hosts:
             raise ConfigurationError(
                 "app.host must remain local unless security.external_access is true"
             )
-        config.app.host = host_override
-    if port_override:
+        config.app.host = cleaned_host
+    if port_override is not None:
+        if port_override < 1 or port_override > 65535:
+            raise ConfigurationError("app.port must be between 1 and 65535")
         config.app.port = port_override
 
     config.ensure_directories()
     ensure_single_instance(config.pid_file)
-    ensure_port_available(config.app.host, config.app.port)
-    ensure_port_available(config.gateway.host, config.gateway.port)
+    ensure_port_available(config.app.host, config.app.port, setting_name="app.port")
+    ensure_port_available(config.gateway.host, config.gateway.port, setting_name="gateway.port")
 
     write_pid_file(config.pid_file)
-    dashboard_url = f"http://{config.app.host}:{config.app.port}"
-    gateway_url = f"http://{config.gateway.host}:{config.gateway.port}/v1"
+    dashboard_url = f"http://{_format_url_host(config.app.host)}:{config.app.port}"
+    gateway_url = f"http://{_format_url_host(config.gateway.host)}:{config.gateway.port}/v1"
 
     if open_browser:
         webbrowser.open(dashboard_url)
@@ -146,13 +160,14 @@ def _cmd_stop(args: argparse.Namespace) -> int:
 def _cmd_status(args: argparse.Namespace) -> int:
     config = load_config(config_path=args.config)
     pid = read_running_pid(config.pid_file)
-    url = f"http://{config.app.host}:{config.app.port}/health"
+    probe_host = _format_url_host(config.app.host, for_client_probe=True)
+    url = f"http://{probe_host}:{config.app.port}/health"
     try:
         with urllib.request.urlopen(url, timeout=2.0) as response:
             body = response.read().decode("utf-8")
         print(
             f"Chassis is running (PID {pid or 'unknown'}) at "
-            f"http://{config.app.host}:{config.app.port}"
+            f"http://{probe_host}:{config.app.port}"
         )
         print(body)
         return 0

@@ -30,11 +30,30 @@ class StartRuntimeRequest(BaseModel):
     fit_target: int | None = Field(default=None, ge=0, le=65536)
     fit_ctx: int | None = Field(default=None, ge=256, le=1048576)
     mmproj_offload: bool | None = None
+    image_max_tokens: int | None = Field(default=None, ge=64, le=32768)
     reasoning: Literal["on", "off", "auto"] | None = None
+    embeddings: bool | None = None
+    pooling: Literal["none", "mean", "cls", "last", "rank"] | None = None
+    temp: float | None = Field(default=None, ge=0.0, le=5.0)
+    top_p: float | None = Field(default=None, ge=0.0, le=1.0)
+    top_k: int | None = Field(default=None, ge=0, le=10000)
+    min_p: float | None = Field(default=None, ge=0.0, le=1.0)
+    presence_penalty: float | None = Field(default=None, ge=-2.0, le=5.0)
+    repeat_penalty: float | None = Field(default=None, ge=0.0, le=5.0)
     spec_type: str | None = Field(default=None, max_length=32)
+    spec_ngram_mod_n_match: int | None = Field(default=None, ge=1, le=256)
+    spec_ngram_mod_n_min: int | None = Field(default=None, ge=1, le=256)
+    spec_ngram_mod_n_max: int | None = Field(default=None, ge=1, le=512)
     jinja: bool | None = None
+    remote_model_name: str | None = Field(default=None, min_length=1, max_length=255)
     replace_active: bool = True
     save_profile: bool = False
+
+
+class RegisterRemoteRuntimeRequest(BaseModel):
+    name: str = Field(..., min_length=1, max_length=128)
+    endpoint: str = Field(..., min_length=1, max_length=240)
+    api_key: str | None = Field(default=None, max_length=512)
 
 
 class StopRuntimeRequest(BaseModel):
@@ -52,13 +71,26 @@ def _translate_runtime_error(exc: ChassisError) -> HTTPException:
         "model_not_found",
         "instance_not_found",
         "model_file_missing",
+        "preset_not_found",
     )
     if exc.code in not_found_codes:
         return HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=exc.message)
-    if exc.code in ("runtime_already_active", "no_free_runtime_port"):
+    if exc.code in (
+        "runtime_already_active",
+        "no_free_runtime_port",
+        "runtime_not_deletable",
+        "runtime_name_conflict",
+    ):
         return HTTPException(status_code=status.HTTP_409_CONFLICT, detail=exc.message)
     if exc.code in ("runtime_not_installed", "runtime_not_ready"):
         return HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=exc.message)
+    if exc.code in (
+        "remote_auth_failed",
+        "remote_unreachable",
+        "remote_timeout",
+        "remote_http_error",
+    ):
+        return HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=exc.message)
     return HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=exc.message)
 
 
@@ -76,6 +108,24 @@ def detect_runtimes(
     manager: Annotated[RuntimeManager, Depends(get_runtime_manager)],
 ) -> dict[str, Any]:
     return {"runtimes": manager.detect_runtimes(db)}
+
+
+@router.post("/remote")
+def register_remote_runtime(
+    payload: RegisterRemoteRuntimeRequest,
+    db: Annotated[Session, Depends(get_db)],
+    manager: Annotated[RuntimeManager, Depends(get_runtime_manager)],
+) -> dict[str, Any]:
+    try:
+        runtime = manager.register_remote_runtime(
+            db,
+            name=payload.name,
+            endpoint=payload.endpoint,
+            api_key=payload.api_key,
+        )
+    except ChassisError as exc:
+        raise _translate_runtime_error(exc) from exc
+    return {"runtime": runtime}
 
 
 @router.get("/{runtime_id}")
@@ -119,9 +169,22 @@ def start_runtime(
                 fit_target=payload.fit_target,
                 fit_ctx=payload.fit_ctx,
                 mmproj_offload=payload.mmproj_offload,
+                image_max_tokens=payload.image_max_tokens,
                 reasoning=payload.reasoning,
+                embeddings=payload.embeddings,
+                pooling=payload.pooling,
+                temp=payload.temp,
+                top_p=payload.top_p,
+                top_k=payload.top_k,
+                min_p=payload.min_p,
+                presence_penalty=payload.presence_penalty,
+                repeat_penalty=payload.repeat_penalty,
                 spec_type=payload.spec_type,
+                spec_ngram_mod_n_match=payload.spec_ngram_mod_n_match,
+                spec_ngram_mod_n_min=payload.spec_ngram_mod_n_min,
+                spec_ngram_mod_n_max=payload.spec_ngram_mod_n_max,
                 jinja=payload.jinja,
+                remote_model_name=payload.remote_model_name,
                 replace_active=payload.replace_active,
                 save_profile=payload.save_profile,
             ),
@@ -165,6 +228,24 @@ def restart_runtime(
     except ChassisError as exc:
         raise _translate_runtime_error(exc) from exc
     return {"instance": instance}
+
+
+@router.delete("/{runtime_id}")
+def delete_runtime(
+    runtime_id: str,
+    db: Annotated[Session, Depends(get_db)],
+    manager: Annotated[RuntimeManager, Depends(get_runtime_manager)],
+) -> dict[str, Any]:
+    try:
+        deleted = manager.delete_remote_runtime(db, runtime_id)
+    except ChassisError as exc:
+        raise _translate_runtime_error(exc) from exc
+    if not deleted:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Runtime '{runtime_id}' not found.",
+        )
+    return {"deleted": True, "id": runtime_id}
 
 
 @router.get("/{runtime_id}/health")

@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 
 from app.core.config import ChassisConfig
 from app.main import create_app
+from app.services.model_service import find_sibling_mmproj
 
 
 def _write_fake_gguf(path: Path, payload: bytes = b"GGUF\x03\x00\x00\x00demo") -> None:
@@ -64,3 +65,27 @@ def test_import_rejects_invalid_gguf_header(
         res = client.post("/api/v1/models/import", json={"path": str(bad_file)})
         assert res.status_code == 400
         assert "valid GGUF header" in res.json()["detail"]
+
+
+def test_find_sibling_mmproj_matches_and_rejects_ambiguous_ties(tmp_path: Path) -> None:
+    model = tmp_path / "Qwen3-VL-7B-Q4_K_M.gguf"
+    _write_fake_gguf(model)
+    _write_fake_gguf(tmp_path / "mmproj-Qwen3-VL-7B-Q8_0.gguf")
+    _write_fake_gguf(tmp_path / "mmproj-Other-9B-Q8_0.gguf")
+    assert find_sibling_mmproj(model) == tmp_path / "mmproj-Qwen3-VL-7B-Q8_0.gguf"
+
+    # Ambiguous candidates sharing the same best token overlap should not guess.
+    ambiguous = tmp_path / "tie"
+    ambiguous_model = ambiguous / "Model-7B.gguf"
+    _write_fake_gguf(ambiguous_model)
+    _write_fake_gguf(ambiguous / "mmproj-Model-A.gguf")
+    _write_fake_gguf(ambiguous / "mmproj-Model-B.gguf")
+    assert find_sibling_mmproj(ambiguous_model) is None
+
+    # No shared distinguishing tokens at all should also not pick arbitrarily.
+    unrelated = tmp_path / "unrelated"
+    unrelated_model = unrelated / "Vision-7B.gguf"
+    _write_fake_gguf(unrelated_model)
+    _write_fake_gguf(unrelated / "mmproj-Alpha.gguf")
+    _write_fake_gguf(unrelated / "mmproj-Beta.gguf")
+    assert find_sibling_mmproj(unrelated_model) is None

@@ -56,6 +56,31 @@ def test_settings_roundtrip_and_validation(test_config: ChassisConfig) -> None:
         )
         assert bad_key.status_code == 422
 
+        unknown_key = client.put(
+            "/api/v1/settings",
+            json={"settings": {"defaults.unknown": 1}},
+        )
+        assert unknown_key.status_code == 422
+
+        bad_bool = client.put(
+            "/api/v1/settings",
+            json={"settings": {"runtimes.llama_cpp.enabled": "false"}},
+        )
+        assert bad_bool.status_code == 422
+
+        bad_ctx = client.put(
+            "/api/v1/settings",
+            json={"settings": {"defaults.context_length": 10}},
+        )
+        assert bad_ctx.status_code == 422
+
+        disabled = client.put(
+            "/api/v1/settings",
+            json={"settings": {"runtimes.llama_cpp.enabled": False}},
+        )
+        assert disabled.status_code == 200
+        assert disabled.json()["persisted"]["runtimes.llama_cpp.enabled"] is False
+
 
 def test_serves_built_dashboard_safely(test_config: ChassisConfig) -> None:
     dist_dir = test_config.frontend_dist_dir

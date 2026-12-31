@@ -7,7 +7,7 @@ import os
 from pathlib import Path
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -29,14 +29,14 @@ class PresetImportError(ChassisError):
 class ModelRuntimeProfile(BaseModel):
     """Validated per-model launch profile for llama-server."""
 
-    preset_name: str | None = None
-    device: str | None = None
+    preset_name: str | None = Field(default=None, max_length=128)
+    device: str | None = Field(default=None, max_length=64)
     ctx_size: int | None = Field(default=None, ge=256, le=1048576)
-    n_gpu_layers: str | None = None
+    n_gpu_layers: str | None = Field(default=None, min_length=1, max_length=16)
     parallel: int | None = Field(default=None, ge=1, le=64)
     flash_attn: Literal["auto", "on", "off"] | None = None
-    cache_type_k: str | None = None
-    cache_type_v: str | None = None
+    cache_type_k: str | None = Field(default=None, max_length=16)
+    cache_type_v: str | None = Field(default=None, max_length=16)
     threads: int | None = Field(default=None, ge=1, le=256)
     fit: Literal["on", "off"] | None = None
     fit_target: int | None = Field(default=None, ge=0, le=65536)
@@ -52,7 +52,7 @@ class ModelRuntimeProfile(BaseModel):
     min_p: float | None = Field(default=None, ge=0.0, le=1.0)
     presence_penalty: float | None = Field(default=None, ge=-2.0, le=5.0)
     repeat_penalty: float | None = Field(default=None, ge=0.0, le=5.0)
-    spec_type: str | None = None
+    spec_type: str | None = Field(default=None, max_length=32)
     spec_ngram_mod_n_match: int | None = Field(default=None, ge=1, le=256)
     spec_ngram_mod_n_min: int | None = Field(default=None, ge=1, le=256)
     spec_ngram_mod_n_max: int | None = Field(default=None, ge=1, le=512)
@@ -240,7 +240,16 @@ def import_models_ini(db: Session, ini_path: Path) -> dict[str, Any]:
     matched_models: dict[str, list[tuple[str, ModelRuntimeProfile]]] = {}
 
     for section_name, values in sections.items():
-        profile = _ini_dict_to_profile(section_name, values)
+        try:
+            profile = _ini_dict_to_profile(section_name, values)
+        except ValidationError as exc:
+            first_error = exc.errors()[0] if exc.errors() else {}
+            field = ".".join(str(part) for part in first_error.get("loc", ())) or "profile"
+            reason = first_error.get("msg", "invalid value")
+            raise PresetImportError(
+                f"Preset [{section_name}] has invalid {field}: {reason}",
+                code="invalid_preset_value",
+            ) from exc
         raw_model = values.get("model", "").strip()
         matched_model = by_path.get(_norm_path(raw_model, base_dir)) if raw_model else None
 

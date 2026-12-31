@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import socket
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -11,6 +12,7 @@ from typing import Any
 from uuid import uuid4
 
 import httpx
+import psutil
 from sqlalchemy import desc, select
 from sqlalchemy.orm import Session
 
@@ -19,8 +21,19 @@ from app.core.exceptions import ChassisError
 from app.models.model import Model
 from app.models.runtime import Runtime, RuntimeInstance
 from app.models.setting import Setting
-from app.runtimes.base import RuntimeInfo, RuntimeLaunchConfig, RuntimeState
+from app.runtimes.base import (
+    RuntimeAdapter,
+    RuntimeInfo,
+    RuntimeLaunchConfig,
+    RuntimeState,
+    format_http_endpoint,
+)
 from app.runtimes.llama_cpp import LlamaCppAdapter
+from app.runtimes.remote_openai import (
+    REMOTE_RUNTIME_TYPE,
+    RemoteOpenAIAdapter,
+    normalize_remote_endpoint,
+)
 from app.services.model_service import find_sibling_mmproj
 from app.services.preset_service import ModelRuntimeProfile, get_model_profile, save_model_profile
 
@@ -73,16 +86,26 @@ class StartRuntimeParams:
     spec_ngram_mod_n_min: int | None = None
     spec_ngram_mod_n_max: int | None = None
     jinja: bool | None = None
+    remote_model_name: str | None = None
     replace_active: bool = True
     save_profile: bool = False
 
 
 def _find_available_port(host: str, start_port: int, attempts: int = 50) -> int:
     for candidate in range(start_port, start_port + attempts):
-        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            addr_infos = socket.getaddrinfo(host, candidate, type=socket.SOCK_STREAM)
+        except socket.gaierror:
+            continue
+        family, socktype, proto, _, sockaddr = addr_infos[0]
+        with socket.socket(family, socktype, proto) as sock:
+            if os.name == "nt":
+                if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+                    sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+            else:
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             try:
-                sock.bind((host, candidate))
+                sock.bind(sockaddr)
                 return candidate
             except OSError:
                 continue
@@ -90,6 +113,65 @@ def _find_available_port(host: str, start_port: int, attempts: int = 50) -> int:
         f"No free port available starting at {start_port}",
         code="no_free_runtime_port",
     )
+
+
+def _terminate_orphaned_llama_pid(
+    pid: int | None,
+    expected_model_path: Path | None = None,
+) -> None:
+    """Terminate a persisted llama-server PID only if it still runs our model."""
+    if not pid or pid <= 0 or expected_model_path is None:
+        return
+    try:
+        proc = psutil.Process(pid)
+        proc_name = proc.name().lower()
+        cmdline_parts = proc.cmdline()
+    except psutil.Error:
+        return
+
+    cmdline = " ".join(cmdline_parts).lower()
+    expected = os.path.normpath(str(expected_model_path)).lower() if os.name == "nt" else (
+        os.path.normpath(str(expected_model_path))
+    )
+    if "llama" not in proc_name and "llama-server" not in cmdline:
+        return
+    if expected and expected not in cmdline:
+        return
+
+    try:
+        proc.terminate()
+        proc.wait(timeout=2.0)
+    except psutil.TimeoutExpired:
+        try:
+            proc.kill()
+            proc.wait(timeout=2.0)
+        except psutil.Error:
+            pass
+    except psutil.Error:
+        pass
+
+
+def _persisted_bool(value: Any, fallback: bool) -> bool:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return bool(value)
+    if isinstance(value, str):
+        lowered = value.strip().lower()
+        if lowered in ("1", "true", "yes", "on"):
+            return True
+        if lowered in ("0", "false", "no", "off"):
+            return False
+    return fallback
+
+
+def _persisted_int(value: Any, fallback: int) -> int:
+    if isinstance(value, bool):
+        return fallback
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return fallback
 
 
 class RuntimeManager:
@@ -101,16 +183,205 @@ class RuntimeManager:
             configured_executable=config.runtimes.llama_cpp.executable,
             logs_dir=config.logs_dir,
         )
+        self.remote_openai = RemoteOpenAIAdapter(logs_dir=config.logs_dir)
         self._last_info: dict[str, RuntimeInfo] = {}
 
+    def _adapter_for(self, runtime_type: str) -> RuntimeAdapter:
+        if runtime_type == "llama.cpp":
+            return self.llama_cpp
+        if runtime_type == REMOTE_RUNTIME_TYPE:
+            return self.remote_openai
+        raise RuntimeServiceError(
+            f"Runtime type '{runtime_type}' is not supported.",
+            code="unsupported_runtime",
+        )
+
+    def _get_persisted_setting(self, db: Session, key: str, fallback: Any) -> Any:
+        row = db.get(Setting, key)
+        if row is not None and row.value_json is not None:
+            return row.value_json
+        return fallback
+
+    def _remote_secret(self, db: Session, runtime_id: str) -> str | None:
+        row = db.get(Setting, f"runtime_secret.{runtime_id}")
+        if row is not None and isinstance(row.value_json, str) and row.value_json:
+            return row.value_json
+        return None
+
+    def _ensure_remote_handle(
+        self,
+        db: Session,
+        instance: RuntimeInstance,
+        runtime: Runtime,
+    ) -> None:
+        if runtime.type != REMOTE_RUNTIME_TYPE:
+            return
+        if instance.status not in _ACTIVE_STATES:
+            return
+        if self.remote_openai.get_handle(instance.id) is not None:
+            return
+        if not runtime.endpoint:
+            return
+        try:
+            self.remote_openai.restore(
+                instance_id=instance.id,
+                runtime_id=runtime.id,
+                model_id=instance.model_id,
+                endpoint=runtime.endpoint,
+                api_key=self._remote_secret(db, runtime.id),
+            )
+        except ChassisError as exc:
+            logger.warning(
+                "Could not reattach remote runtime instance=%s: %s",
+                instance.id,
+                exc.message,
+            )
+
+    def _set_runtime_secret(self, db: Session, runtime_id: str, api_key: str | None) -> None:
+        key = f"runtime_secret.{runtime_id}"
+        row = db.get(Setting, key)
+        if api_key is None:
+            return
+        cleaned = api_key.strip()
+        if not cleaned:
+            if row is not None:
+                db.delete(row)
+            return
+        if row is None:
+            db.add(Setting(key=key, value_json=cleaned))
+        else:
+            row.value_json = cleaned
+
+    def get_instance_endpoint(self, db: Session, instance: RuntimeInstance) -> str | None:
+        runtime = db.get(Runtime, instance.runtime_id)
+        if runtime is None:
+            return None
+        if runtime.type == REMOTE_RUNTIME_TYPE:
+            self._ensure_remote_handle(db, instance, runtime)
+            handle = self.remote_openai.get_handle(instance.id)
+            if instance.status in _ACTIVE_STATES and handle is not None:
+                return handle.endpoint
+            return runtime.endpoint
+        adapter = self._adapter_for(runtime.type)
+        handle = adapter.get_handle(instance.id)
+        return handle.endpoint if handle is not None else None
+
+    def get_instance_auth_token(self, db: Session, instance: RuntimeInstance) -> str | None:
+        runtime = db.get(Runtime, instance.runtime_id)
+        if runtime is None or runtime.type != REMOTE_RUNTIME_TYPE:
+            return None
+        self._ensure_remote_handle(db, instance, runtime)
+        token = self.remote_openai.get_auth_token(instance.id)
+        if token is not None:
+            return token
+        if instance.status in _ACTIVE_STATES:
+            return self._remote_secret(db, runtime.id)
+        return None
+
+    def register_remote_runtime(
+        self,
+        db: Session,
+        *,
+        name: str,
+        endpoint: str,
+        api_key: str | None = None,
+    ) -> dict[str, Any]:
+        """Create or update a remote OpenAI-compatible runtime and its API key."""
+        cleaned_name = name.strip()
+        if not cleaned_name or len(cleaned_name) > 128:
+            raise RuntimeServiceError(
+                "Runtime name must be between 1 and 128 characters.",
+                code="invalid_runtime_name",
+            )
+        normalized = normalize_remote_endpoint(endpoint)
+        existing = db.execute(
+            select(Runtime).where(Runtime.name == cleaned_name)
+        ).scalar_one_or_none()
+        if existing is not None and existing.type != REMOTE_RUNTIME_TYPE:
+            raise RuntimeServiceError(
+                f"Runtime name '{cleaned_name}' is already used by a local runtime.",
+                code="runtime_name_conflict",
+            )
+
+        if existing is None:
+            runtime = Runtime(
+                name=cleaned_name,
+                type=REMOTE_RUNTIME_TYPE,
+                version="remote",
+                executable_path=None,
+                endpoint=normalized,
+                status=RuntimeState.DISCOVERED.value,
+                managed=False,
+            )
+            db.add(runtime)
+            db.flush()
+        else:
+            runtime = existing
+            endpoint_changed = runtime.endpoint != normalized
+            runtime.endpoint = normalized
+            runtime.status = RuntimeState.DISCOVERED.value
+            db.commit()
+            if endpoint_changed or api_key is not None:
+                active_instances = db.execute(
+                    select(RuntimeInstance).where(
+                        RuntimeInstance.runtime_id == runtime.id,
+                        RuntimeInstance.status.in_(_ACTIVE_STATES),
+                    )
+                ).scalars().all()
+                for active in active_instances:
+                    self.stop_instance(db, runtime.id, active.id)
+
+        self._set_runtime_secret(db, runtime.id, api_key)
+        db.commit()
+        db.refresh(runtime)
+        item = self.get_runtime(db, runtime.id)
+        if item is None:
+            raise RuntimeServiceError("Failed to load remote runtime.", code="runtime_not_found")
+        return item
+
+    def delete_remote_runtime(self, db: Session, runtime_id: str) -> bool:
+        runtime = db.get(Runtime, runtime_id)
+        if runtime is None:
+            return False
+        if runtime.type != REMOTE_RUNTIME_TYPE:
+            raise RuntimeServiceError(
+                "Only remote runtimes can be deleted from the registry.",
+                code="runtime_not_deletable",
+            )
+        active_instances = db.execute(
+            select(RuntimeInstance).where(
+                RuntimeInstance.runtime_id == runtime.id,
+                RuntimeInstance.status.in_(_ACTIVE_STATES),
+            )
+        ).scalars().all()
+        for active in active_instances:
+            self.stop_instance(db, runtime.id, active.id)
+        secret_row = db.get(Setting, f"runtime_secret.{runtime.id}")
+        if secret_row is not None:
+            db.delete(secret_row)
+        db.delete(runtime)
+        db.commit()
+        return True
+
     def reconcile_orphaned_db_instances(self, db: Session) -> None:
-        """Mark stale DB instances from previous runs as stopped on startup."""
+        """Mark stale local instances stopped; reattach persisted remote instances."""
         rows = db.execute(
             select(RuntimeInstance).where(RuntimeInstance.status.in_(_ACTIVE_STATES))
         ).scalars().all()
         changed = False
         for row in rows:
+            runtime = db.get(Runtime, row.runtime_id)
+            if runtime is not None and runtime.type == REMOTE_RUNTIME_TYPE:
+                if runtime.endpoint:
+                    self._ensure_remote_handle(db, row, runtime)
+                else:
+                    row.status = RuntimeState.STOPPED.value
+                    changed = True
+                continue
             if self.llama_cpp.get_handle(row.id) is None:
+                model = db.get(Model, row.model_id)
+                expected_path = Path(model.local_path) if model and model.local_path else None
+                _terminate_orphaned_llama_pid(row.pid, expected_path)
                 row.status = RuntimeState.STOPPED.value
                 changed = True
         if changed:
@@ -147,22 +418,45 @@ class RuntimeManager:
         db.refresh(runtime)
         return self.list_runtimes(db)
 
-    def _get_runtime_info(self, runtime_name: str) -> RuntimeInfo | None:
-        cached = self._last_info.get(runtime_name)
+    def _get_runtime_info(self, runtime: Runtime) -> RuntimeInfo | None:
+        if runtime.type == REMOTE_RUNTIME_TYPE:
+            return RuntimeInfo(
+                name=runtime.name,
+                type=REMOTE_RUNTIME_TYPE,
+                available=bool(runtime.endpoint),
+                version=runtime.version,
+                endpoint=runtime.endpoint,
+                backends=["remote"],
+            )
+        cached = self._last_info.get(runtime.name)
         if cached is not None:
             return cached
-        if runtime_name == "llama.cpp":
+        if runtime.type == "llama.cpp":
             info = self.llama_cpp.detect()
-            self._last_info["llama.cpp"] = info
+            self._last_info[runtime.name] = info
             return info
         return None
 
     def _serialize_instance(
         self,
+        db: Session,
         instance: RuntimeInstance,
         model_name: str | None = None,
     ) -> dict[str, Any]:
-        handle = self.llama_cpp.get_handle(instance.id)
+        runtime = db.get(Runtime, instance.runtime_id)
+        endpoint = self.get_instance_endpoint(db, instance)
+        if (
+            endpoint is None
+            and runtime is not None
+            and runtime.type == "llama.cpp"
+            and instance.port
+        ):
+            endpoint = format_http_endpoint(
+                self.config.runtimes.llama_cpp.default_host,
+                instance.port,
+            )
+        adapter = self._adapter_for(runtime.type) if runtime is not None else self.llama_cpp
+        handle = adapter.get_handle(instance.id)
         return {
             "id": instance.id,
             "runtime_id": instance.runtime_id,
@@ -170,15 +464,7 @@ class RuntimeManager:
             "model_name": model_name,
             "pid": instance.pid,
             "port": instance.port,
-            "endpoint": (
-                handle.endpoint
-                if handle is not None
-                else (
-                    f"http://{self.config.runtimes.llama_cpp.default_host}:{instance.port}"
-                    if instance.port
-                    else None
-                )
-            ),
+            "endpoint": endpoint,
             "status": instance.status,
             "config": instance.config_json,
             "started_at": instance.started_at.isoformat() if instance.started_at else None,
@@ -197,21 +483,28 @@ class RuntimeManager:
         models_by_id = {m.id: m.name for m in db.execute(select(Model)).scalars().all()}
         result: list[dict[str, Any]] = []
         for rt in runtimes:
+            active_instance = db.execute(
+                select(RuntimeInstance)
+                .where(
+                    RuntimeInstance.runtime_id == rt.id,
+                    RuntimeInstance.status.in_(_ACTIVE_STATES),
+                )
+                .order_by(desc(RuntimeInstance.started_at))
+            ).scalars().first()
             instances = db.execute(
                 select(RuntimeInstance)
                 .where(RuntimeInstance.runtime_id == rt.id)
                 .order_by(desc(RuntimeInstance.started_at))
                 .limit(5)
             ).scalars().all()
-
-            active_instance = next(
-                (inst for inst in instances if inst.status in _ACTIVE_STATES),
-                None,
-            )
+            if active_instance is not None and all(
+                inst.id != active_instance.id for inst in instances
+            ):
+                instances = [active_instance, *instances[:4]]
             if active_instance is not None:
                 self._refresh_instance_health(db, active_instance)
 
-            info = self._get_runtime_info(rt.name)
+            info = self._get_runtime_info(rt)
             result.append(
                 {
                     "id": rt.id,
@@ -220,6 +513,7 @@ class RuntimeManager:
                     "version": rt.version,
                     "build": info.build if info else None,
                     "executable_path": rt.executable_path,
+                    "endpoint": rt.endpoint,
                     "status": rt.status,
                     "managed": rt.managed,
                     "available": info.available if info else bool(rt.executable_path),
@@ -227,6 +521,7 @@ class RuntimeManager:
                     "backends": info.backends if info else ["cpu"],
                     "active_instance": (
                         self._serialize_instance(
+                            db,
                             active_instance,
                             models_by_id.get(active_instance.model_id),
                         )
@@ -234,7 +529,7 @@ class RuntimeManager:
                         else None
                     ),
                     "recent_instances": [
-                        self._serialize_instance(inst, models_by_id.get(inst.model_id))
+                        self._serialize_instance(db, inst, models_by_id.get(inst.model_id))
                         for inst in instances
                     ],
                 }
@@ -248,7 +543,23 @@ class RuntimeManager:
         return None
 
     def _refresh_instance_health(self, db: Session, instance: RuntimeInstance) -> dict[str, Any]:
-        health = self.llama_cpp.health(instance.id)
+        runtime = db.get(Runtime, instance.runtime_id)
+        runtime_type = runtime.type if runtime is not None else "llama.cpp"
+        if runtime is not None and runtime.type == REMOTE_RUNTIME_TYPE:
+            self._ensure_remote_handle(db, instance, runtime)
+        try:
+            adapter = self._adapter_for(runtime_type)
+        except RuntimeServiceError:
+            return {
+                "instance_id": instance.id,
+                "state": instance.status,
+                "http_status": None,
+                "detail": f"Unsupported runtime type '{runtime_type}'",
+                "pid": instance.pid,
+                "port": instance.port,
+                "exit_code": None,
+            }
+        health = adapter.health(instance.id)
         instance.status = health.state.value
         instance.last_health_check = datetime.now(UTC)
         if health.detail and health.state in (RuntimeState.FAILED, RuntimeState.UNHEALTHY):
@@ -274,10 +585,23 @@ class RuntimeManager:
         runtime = db.get(Runtime, runtime_id)
         if runtime is None:
             raise RuntimeServiceError(f"Runtime '{runtime_id}' not found", code="runtime_not_found")
+        if runtime.type == REMOTE_RUNTIME_TYPE:
+            return self._start_remote_instance(db, runtime, params)
         if runtime.type != "llama.cpp":
             raise RuntimeServiceError(
-                f"Runtime type '{runtime.type}' is not supported in Phase 1",
+                f"Runtime type '{runtime.type}' is not supported.",
                 code="unsupported_runtime",
+            )
+        llama_enabled = _persisted_bool(
+            self._get_persisted_setting(
+                db, "runtimes.llama_cpp.enabled", self.config.runtimes.llama_cpp.enabled
+            ),
+            self.config.runtimes.llama_cpp.enabled,
+        )
+        if not llama_enabled:
+            raise RuntimeServiceError(
+                "llama.cpp runtime is currently disabled in settings.",
+                code="runtime_disabled",
             )
 
         model = db.get(Model, params.model_id)
@@ -314,10 +638,27 @@ class RuntimeManager:
         profile: dict[str, Any] = {}
         if params.preset_name:
             preset_row = db.get(Setting, f"llama_preset.{params.preset_name}")
-            if preset_row and isinstance(preset_row.value_json, dict):
-                profile = dict(preset_row.value_json.get("profile") or {})
+            if preset_row is None or not isinstance(preset_row.value_json, dict):
+                raise RuntimeServiceError(
+                    f"Preset '{params.preset_name}' not found.",
+                    code="preset_not_found",
+                )
+            profile = dict(preset_row.value_json.get("profile") or {})
         if not profile:
             profile = get_model_profile(db, model.id)
+
+        default_ctx = _persisted_int(
+            self._get_persisted_setting(
+                db, "defaults.context_length", self.config.defaults.context_length
+            ),
+            self.config.defaults.context_length,
+        )
+        default_parallel = _persisted_int(
+            self._get_persisted_setting(
+                db, "defaults.parallel_slots", self.config.defaults.parallel_slots
+            ),
+            self.config.defaults.parallel_slots,
+        )
 
         host = self.config.runtimes.llama_cpp.default_host
         port = _find_available_port(host, self.config.runtimes.llama_cpp.port_range_start)
@@ -325,9 +666,9 @@ class RuntimeManager:
             params.ctx_size
             or profile.get("ctx_size")
             or model.context_length
-            or self.config.defaults.context_length
+            or default_ctx
         )
-        parallel = params.parallel or profile.get("parallel") or self.config.defaults.parallel_slots
+        parallel = params.parallel or profile.get("parallel") or default_parallel
         device = (
             params.device
             or profile.get("device")
@@ -497,7 +838,88 @@ class RuntimeManager:
         db.commit()
         db.refresh(instance)
 
-        return self._serialize_instance(instance, model.name)
+        return self._serialize_instance(db, instance, model.name)
+
+    def _start_remote_instance(
+        self,
+        db: Session,
+        runtime: Runtime,
+        params: StartRuntimeParams,
+    ) -> dict[str, Any]:
+        if not runtime.endpoint:
+            raise RuntimeServiceError(
+                "Remote runtime has no endpoint configured.",
+                code="invalid_endpoint",
+            )
+        model = db.get(Model, params.model_id)
+        if model is None:
+            raise RuntimeServiceError(
+                f"Model '{params.model_id}' not found",
+                code="model_not_found",
+            )
+        remote_model_name = (params.remote_model_name or model.name).strip()
+        if not remote_model_name or len(remote_model_name) > 255:
+            raise RuntimeServiceError(
+                "Remote model name must be between 1 and 255 characters.",
+                code="invalid_remote_model",
+            )
+
+        active_instances = db.execute(
+            select(RuntimeInstance).where(
+                RuntimeInstance.runtime_id == runtime.id,
+                RuntimeInstance.status.in_(_ACTIVE_STATES),
+            )
+        ).scalars().all()
+        if active_instances:
+            if not params.replace_active:
+                raise RuntimeServiceError(
+                    "Another instance is already active on this remote runtime. Stop it first.",
+                    code="runtime_already_active",
+                )
+            for active in active_instances:
+                self.stop_instance(db, runtime.id, active.id)
+
+        instance_id = str(uuid4())
+        config_snapshot = {
+            "preset_name": params.preset_name,
+            "remote_model_name": remote_model_name,
+            "endpoint": runtime.endpoint,
+        }
+        launch_cfg = RuntimeLaunchConfig(
+            instance_id=instance_id,
+            runtime_id=runtime.id,
+            model_id=model.id,
+            model_path=Path(model.local_path) if model.local_path else None,
+            host="",
+            port=0,
+            endpoint=runtime.endpoint,
+            api_key=self._remote_secret(db, runtime.id),
+            model_name=remote_model_name,
+        )
+        instance = RuntimeInstance(
+            id=instance_id,
+            runtime_id=runtime.id,
+            model_id=model.id,
+            status=RuntimeState.STARTING.value,
+            config_json=config_snapshot,
+        )
+        db.add(instance)
+        db.commit()
+
+        try:
+            handle = self.remote_openai.start(launch_cfg)
+        except ChassisError as exc:
+            instance.status = RuntimeState.FAILED.value
+            instance.last_error = exc.message
+            db.commit()
+            raise
+
+        instance.started_at = handle.started_at
+        instance.status = handle.state.value
+        instance.last_error = None
+        db.commit()
+        db.refresh(instance)
+        return self._serialize_instance(db, instance, model.name)
 
     def _resolve_target_instance(
         self,
@@ -539,14 +961,18 @@ class RuntimeManager:
         instance = self._resolve_target_instance(
             db, runtime_id, instance_id=instance_id, active_only=instance_id is None
         )
-        self.llama_cpp.stop(
-            instance.id,
-            timeout_seconds=self.config.runtimes.llama_cpp.shutdown_timeout_seconds,
-        )
+        runtime = db.get(Runtime, instance.runtime_id)
+        if runtime is not None:
+            adapter = self._adapter_for(runtime.type)
+            adapter.stop(
+                instance.id,
+                timeout_seconds=self.config.runtimes.llama_cpp.shutdown_timeout_seconds,
+            )
         instance.status = RuntimeState.STOPPED.value
         db.commit()
         db.refresh(instance)
-        return self._serialize_instance(instance)
+        model = db.get(Model, instance.model_id)
+        return self._serialize_instance(db, instance, model.name if model else None)
 
     def restart_instance(
         self,
@@ -591,6 +1017,7 @@ class RuntimeManager:
             spec_ngram_mod_n_min=cfg.get("spec_ngram_mod_n_min"),
             spec_ngram_mod_n_max=cfg.get("spec_ngram_mod_n_max"),
             jinja=cfg.get("jinja"),
+            remote_model_name=cfg.get("remote_model_name"),
             replace_active=True,
         )
         return self.start_instance(db, runtime_id, params)
@@ -616,11 +1043,18 @@ class RuntimeManager:
         instance = self._resolve_target_instance(
             db, runtime_id, instance_id=instance_id, active_only=False
         )
-        handle = self.llama_cpp.get_handle(instance.id)
+        runtime = db.get(Runtime, instance.runtime_id)
+        runtime_type = runtime.type if runtime is not None else "llama.cpp"
+        try:
+            adapter = self._adapter_for(runtime_type)
+        except RuntimeServiceError:
+            adapter = self.llama_cpp
+        handle = adapter.get_handle(instance.id)
+        prefix = "remote_openai" if runtime_type == REMOTE_RUNTIME_TYPE else "llama_cpp"
         log_path = (
             handle.log_path
             if handle is not None
-            else (self.config.logs_dir / "runtimes" / f"llama_cpp-{instance.id}.log")
+            else (self.config.logs_dir / "runtimes" / f"{prefix}-{instance.id}.log")
         )
         if not log_path.is_file():
             return {"instance_id": instance.id, "log_path": str(log_path), "lines": []}
@@ -649,22 +1083,38 @@ class RuntimeManager:
                 code="runtime_not_ready",
             )
 
-        endpoint = self.llama_cpp.get_endpoint(instance.id)
+        runtime = db.get(Runtime, instance.runtime_id)
+        runtime_type = runtime.type if runtime is not None else "llama.cpp"
+        endpoint = self.get_instance_endpoint(db, instance)
+        if endpoint is None:
+            raise RuntimeServiceError(
+                "Runtime endpoint is unavailable.",
+                code="runtime_unavailable",
+            )
+        token = self.get_instance_auth_token(db, instance)
+        headers = {"Authorization": f"Bearer {token}"} if token else None
+        probe_payload: dict[str, Any] = {
+            "messages": [{"role": "user", "content": prompt}],
+            "max_tokens": max_tokens,
+            "temperature": 0.2,
+            "stream": False,
+        }
+        remote_model_name = (instance.config_json or {}).get("remote_model_name")
+        if runtime_type == REMOTE_RUNTIME_TYPE:
+            model = db.get(Model, instance.model_id)
+            probe_payload["model"] = remote_model_name or (model.name if model else "default")
         try:
             response = httpx.post(
                 f"{endpoint}/v1/chat/completions",
-                json={
-                    "messages": [{"role": "user", "content": prompt}],
-                    "max_tokens": max_tokens,
-                    "temperature": 0.2,
-                    "stream": False,
-                },
+                json=probe_payload,
+                headers=headers,
                 timeout=60.0,
             )
             response.raise_for_status()
         except httpx.HTTPError as exc:
+            logger.warning("Completion probe failed for instance=%s: %s", instance.id, exc)
             raise RuntimeServiceError(
-                f"Completion request failed: {exc}",
+                "Completion request to the runtime failed.",
                 code="completion_probe_failed",
             ) from exc
 
@@ -685,3 +1135,4 @@ class RuntimeManager:
         self.llama_cpp.stop_all(
             timeout_seconds=self.config.runtimes.llama_cpp.shutdown_timeout_seconds
         )
+        self.remote_openai.clear()

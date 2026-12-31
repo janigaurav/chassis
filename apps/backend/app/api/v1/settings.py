@@ -19,7 +19,12 @@ from app.services.system_service import get_persisted_settings, upsert_persisted
 
 router = APIRouter(prefix="/settings", tags=["settings"])
 
-ALLOWED_SETTING_PREFIXES = ("defaults.", "runtimes.", "gateway.", "ui.")
+ALLOWED_SETTINGS = {
+    "defaults.runtime",
+    "defaults.context_length",
+    "defaults.parallel_slots",
+    "runtimes.llama_cpp.enabled",
+}
 
 
 class SettingsUpdateRequest(BaseModel):
@@ -27,13 +32,35 @@ class SettingsUpdateRequest(BaseModel):
 
     @field_validator("settings")
     @classmethod
-    def validate_keys(cls, value: dict[str, Any]) -> dict[str, Any]:
-        for key in value:
-            if not key or not key.startswith(ALLOWED_SETTING_PREFIXES):
+    def validate_settings(cls, value: dict[str, Any]) -> dict[str, Any]:
+        for key, setting_value in value.items():
+            if key not in ALLOWED_SETTINGS:
                 raise ValueError(
                     f"Unsupported setting key '{key}'. "
-                    f"Allowed prefixes: {', '.join(ALLOWED_SETTING_PREFIXES)}"
+                    f"Allowed keys: {', '.join(sorted(ALLOWED_SETTINGS))}"
                 )
+            if key == "defaults.runtime":
+                if setting_value not in ("llama_cpp", "ollama"):
+                    raise ValueError("defaults.runtime must be 'llama_cpp' or 'ollama'.")
+            elif key == "defaults.context_length":
+                if (
+                    isinstance(setting_value, bool)
+                    or not isinstance(setting_value, int)
+                    or not 256 <= setting_value <= 1048576
+                ):
+                    raise ValueError(
+                        "defaults.context_length must be an integer between 256 and 1048576."
+                    )
+            elif key == "defaults.parallel_slots":
+                if (
+                    isinstance(setting_value, bool)
+                    or not isinstance(setting_value, int)
+                    or not 1 <= setting_value <= 64
+                ):
+                    raise ValueError("defaults.parallel_slots must be an integer between 1 and 64.")
+            elif key == "runtimes.llama_cpp.enabled":
+                if not isinstance(setting_value, bool):
+                    raise ValueError("runtimes.llama_cpp.enabled must be a boolean.")
         return value
 
 

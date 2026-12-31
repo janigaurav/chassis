@@ -89,6 +89,9 @@ def _translate_upstream_error(
     elif status_code == 400:
         code = "invalid_request"
         error_type = "invalid_request_error"
+    elif status_code in (401, 403):
+        code = "backend_auth_error"
+        error_type = "api_error"
     elif status_code == 503:
         code = "runtime_unavailable"
 
@@ -142,11 +145,16 @@ def create_gateway_app(
         lifespan=lifespan,
     )
 
-    def authenticate(request: Request, db: Session) -> JSONResponse | None:
+    def authenticate(
+        request: Request,
+        db: Session,
+        request_id: str | None = None,
+    ) -> JSONResponse | None:
         cfg: ChassisConfig = request.app.state.config
         if not cfg.gateway.api_key_required:
             return None
 
+        resolved_req_id = request_id or f"req_{uuid4().hex[:12]}"
         auth_header = request.headers.get("authorization", "")
         scheme, _, token = auth_header.partition(" ")
         if scheme.lower() != "bearer" or not token.strip():
@@ -154,7 +162,7 @@ def create_gateway_app(
                 401,
                 "Missing or malformed Bearer API key.",
                 "invalid_api_key",
-                f"req_{uuid4().hex[:12]}",
+                resolved_req_id,
                 error_type="authentication_error",
             )
         if not verify_bearer_token(db, token.strip()):
@@ -162,7 +170,7 @@ def create_gateway_app(
                 401,
                 "Invalid local API key.",
                 "invalid_api_key",
-                f"req_{uuid4().hex[:12]}",
+                resolved_req_id,
                 error_type="authentication_error",
             )
         return None
@@ -227,7 +235,7 @@ def create_gateway_app(
         request_id = f"req_{uuid4().hex[:12]}"
         started_mono = time.monotonic()
 
-        auth_err = authenticate(request, db)
+        auth_err = authenticate(request, db, request_id=request_id)
         if auth_err is not None:
             return auth_err
 
@@ -270,27 +278,36 @@ def create_gateway_app(
                 request_id,
             )
 
+        target_backend = "none"
         try:
             target = resolve_alias_target(db, manager, requested_alias.strip())
+            target_backend = target.backend_type
             sanitized, _notes = sanitize_chat_completion_payload(
                 payload,
                 backend_type=target.backend_type,
                 target_model_name=target.model_name,
             )
         except AliasResolutionError as exc:
-            record_metric(exc.status_code, "none", exc.code)
+            record_metric(exc.status_code, target_backend, exc.code)
             err_type = "invalid_request_error" if exc.status_code == 404 else "api_error"
             return _error_response(exc.status_code, exc.message, exc.code, request_id, err_type)
         except GatewayRequestError as exc:
-            record_metric(exc.status_code, "none", exc.code)
+            record_metric(exc.status_code, target_backend, exc.code)
             return _error_response(exc.status_code, exc.message, exc.code, request_id)
 
         upstream_url = f"{target.endpoint}/v1/chat/completions"
+        upstream_headers = (
+            {"Authorization": f"Bearer {target.api_key}"} if target.api_key else None
+        )
 
         if not is_stream:
             try:
                 async with httpx.AsyncClient(timeout=120.0) as client:
-                    upstream_res = await client.post(upstream_url, json=sanitized)
+                    upstream_res = await client.post(
+                        upstream_url,
+                        json=sanitized,
+                        headers=upstream_headers,
+                    )
             except httpx.TimeoutException:
                 record_metric(504, target.backend_type, "backend_timeout")
                 return _error_response(
@@ -337,7 +354,12 @@ def create_gateway_app(
 
         client = httpx.AsyncClient(timeout=180.0)
         try:
-            upstream_cm = client.stream("POST", upstream_url, json=sanitized)
+            upstream_cm = client.stream(
+                "POST",
+                upstream_url,
+                json=sanitized,
+                headers=upstream_headers,
+            )
             upstream_stream = await upstream_cm.__aenter__()
         except httpx.TimeoutException:
             await client.aclose()
@@ -370,8 +392,13 @@ def create_gateway_app(
 
         async def sse_generator() -> AsyncIterator[bytes]:
             stream_err: str | None = None
+            disconnected = False
             try:
                 async for line in upstream_stream.aiter_lines():
+                    if await request.is_disconnected():
+                        disconnected = True
+                        stream_err = "client_disconnected"
+                        break
                     if not line:
                         continue
                     if not line.startswith("data:"):
@@ -408,7 +435,8 @@ def create_gateway_app(
             finally:
                 await upstream_cm.__aexit__(None, None, None)
                 await client.aclose()
-                record_metric(200 if stream_err is None else 502, target.backend_type, stream_err)
+                status_recorded = 499 if disconnected else (200 if stream_err is None else 502)
+                record_metric(status_recorded, target.backend_type, stream_err)
 
         return StreamingResponse(
             sse_generator(),

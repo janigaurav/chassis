@@ -403,7 +403,8 @@ Recommended components:
 8. Inference Gateway.
 9. llama.cpp Adapter.
 10. Ollama Adapter.
-11. Monitoring and Logging.
+11. Remote OpenAI-Compatible Adapter (opt-in remote/cloud GPU endpoints).
+12. Monitoring and Logging.
 
 ## 6.2 Logical Architecture
 
@@ -568,6 +569,18 @@ Responsibilities:
 - Runtime capability assessment.
 
 Hardware detection must not be tightly coupled to the inference gateway.
+
+### Remote OpenAI-Compatible Endpoints (Opt-in)
+
+Chassis remains local-first and does not require a cloud account. As an explicit opt-in, users may register an externally hosted OpenAI-compatible server (for example `llama-server` running on a Colab or Kaggle GPU exposed through a tunnel, or a Hugging Face Inference Endpoint) as a `remote_openai` runtime.
+
+- Registration stores the normalized `http(s)` base URL on `runtimes.endpoint` and, when supplied, the upstream API key in the hidden setting `runtime_secret.<runtime_id>`. Secrets are never returned by runtime or settings APIs.
+- Starting a remote instance probes the endpoint's `/v1/models` with bearer authentication when a key is configured. Chassis does not provision, start, or terminate remote cloud workers.
+- The gateway rewrites the alias to the configured remote model name and injects `Authorization: Bearer <api_key>` upstream for both streaming and non-streaming requests. Clients only ever see the local Chassis API key.
+- Persisted active remote instances are reattached after a control-plane restart instead of being terminated. The user can still stop (disconnect) the instance from Chassis.
+- Requests routed to a remote endpoint leave the local machine; this behavior applies only to models explicitly routed there.
+
+Full cloud worker provisioning APIs and provider-specific lifecycle management are out of scope for this phase.
 
 ---
 
@@ -809,7 +822,7 @@ Use SQLite (`data/chassis.db`).
 |---|---|---|
 | id | UUID | Primary key |
 | name | TEXT | Runtime name |
-| type | TEXT | llama.cpp / Ollama |
+| type | TEXT | llama.cpp / Ollama / remote_openai |
 | version | TEXT | Runtime version |
 | executable_path | TEXT | Binary path |
 | endpoint | TEXT | Backend endpoint |
@@ -1015,12 +1028,15 @@ Base URL:
 |---|---|---|
 | GET | /runtimes | List runtimes |
 | POST | /runtimes/detect | Detect installations |
+| POST | /runtimes/remote | Register or update a remote OpenAI-compatible runtime |
 | GET | /runtimes/{id} | Runtime details |
-| POST | /runtimes/{id}/start | Start runtime |
-| POST | /runtimes/{id}/stop | Stop runtime |
-| POST | /runtimes/{id}/restart | Restart runtime |
+| DELETE | /runtimes/{id} | Delete a remote runtime registration |
+| POST | /runtimes/{id}/start | Start runtime / connect remote instance |
+| POST | /runtimes/{id}/stop | Stop runtime / disconnect remote instance |
+| POST | /runtimes/{id}/restart | Restart runtime / reconnect remote instance |
 | GET | /runtimes/{id}/health | Health check |
 | GET | /runtimes/{id}/logs | Runtime logs |
+| POST | /runtimes/{id}/test-completion | Direct completion probe |
 
 ### Aliases
 

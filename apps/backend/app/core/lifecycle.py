@@ -24,6 +24,11 @@ def read_running_pid(pid_file: Path) -> int | None:
 
     if pid <= 0 or not psutil.pid_exists(pid):
         return None
+    try:
+        if psutil.Process(pid).status() == psutil.STATUS_ZOMBIE:
+            return None
+    except psutil.Error:
+        return None
     return pid
 
 
@@ -45,14 +50,24 @@ def remove_pid_file(pid_file: Path) -> None:
     pid_file.unlink(missing_ok=True)
 
 
-def ensure_port_available(host: str, port: int) -> None:
+def ensure_port_available(host: str, port: int, setting_name: str = "app.port") -> None:
     """Check whether a TCP port can be bound before launching the server."""
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    try:
+        addr_infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    except socket.gaierror as exc:
+        raise PortConflictError(host, port, setting_name=setting_name) from exc
+
+    family, socktype, proto, _, sockaddr = addr_infos[0]
+    with socket.socket(family, socktype, proto) as sock:
+        if os.name == "nt":
+            if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        else:
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         try:
-            sock.bind((host, port))
+            sock.bind(sockaddr)
         except OSError as exc:
-            raise PortConflictError(host, port) from exc
+            raise PortConflictError(host, port, setting_name=setting_name) from exc
 
 
 def stop_pid(pid_file: Path, timeout_seconds: float = 5.0) -> bool:

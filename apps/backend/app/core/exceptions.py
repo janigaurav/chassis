@@ -31,11 +31,12 @@ class InstanceAlreadyRunningError(ChassisError):
 class PortConflictError(ChassisError):
     """Raised when the configured host/port cannot be bound."""
 
-    def __init__(self, host: str, port: int) -> None:
+    def __init__(self, host: str, port: int, setting_name: str = "app.port") -> None:
         super().__init__(
             f"Port {port} on {host} is already in use. "
-            "Stop the conflicting process or change app.port.",
+            f"Stop the conflicting process or change {setting_name}.",
             code="port_conflict",
         )
         self.host = host
         self.port = port
+        self.setting_name = setting_name

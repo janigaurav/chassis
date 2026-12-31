@@ -116,6 +116,27 @@ export function detectRuntimes(): Promise<{ runtimes: RuntimeItem[] }> {
   });
 }
 
+export interface RegisterRemoteRuntimePayload {
+  name: string;
+  endpoint: string;
+  api_key?: string;
+}
+
+export function registerRemoteRuntime(
+  payload: RegisterRemoteRuntimePayload,
+): Promise<{ runtime: RuntimeItem }> {
+  return requestJson<{ runtime: RuntimeItem }>("/api/v1/runtimes/remote", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function deleteRuntime(runtimeId: string): Promise<{ deleted: boolean; id: string }> {
+  return requestJson<{ deleted: boolean; id: string }>(`/api/v1/runtimes/${runtimeId}`, {
+    method: "DELETE",
+  });
+}
+
 export interface StartRuntimePayload {
   model_id: string;
   preset_name?: string;
@@ -126,9 +147,28 @@ export interface StartRuntimePayload {
   cache_type_k?: string;
   cache_type_v?: string;
   device?: string;
+  threads?: number;
+  fit?: "on" | "off";
   fit_target?: number;
+  fit_ctx?: number;
+  mmproj_offload?: boolean;
+  image_max_tokens?: number;
   reasoning?: "on" | "off" | "auto";
+  embeddings?: boolean;
+  pooling?: "none" | "mean" | "cls" | "last" | "rank";
+  temp?: number;
+  top_p?: number;
+  top_k?: number;
+  min_p?: number;
+  presence_penalty?: number;
+  repeat_penalty?: number;
   spec_type?: string;
+  spec_ngram_mod_n_match?: number;
+  spec_ngram_mod_n_min?: number;
+  spec_ngram_mod_n_max?: number;
+  jinja?: boolean;
+  remote_model_name?: string;
+  replace_active?: boolean;
   save_profile?: boolean;
 }
 

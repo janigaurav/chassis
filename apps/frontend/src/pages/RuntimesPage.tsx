@@ -8,6 +8,7 @@ import {
   testRuntimeCompletion,
 } from "../services/api";
 import type { LlamaPresetItem, ModelItem, ModelRuntimeProfile, RuntimeItem } from "../types/system";
+import { RemoteRuntimesSection } from "./RemoteRuntimesSection";
 
 interface RuntimesPageProps {
   runtimes: RuntimeItem[];
@@ -32,6 +33,7 @@ export function RuntimesPage({
   const [selectedPresetName, setSelectedPresetName] = useState<string>("");
   const [device, setDevice] = useState<string>("auto");
   const [ctxSize, setCtxSize] = useState<string>("8192");
+  const [parallel, setParallel] = useState<string>("1");
   const [gpuLayers, setGpuLayers] = useState<string>("auto");
   const [flashAttn, setFlashAttn] = useState<"auto" | "on" | "off">("auto");
   const [cacheType, setCacheType] = useState<string>("q8_0");
@@ -50,6 +52,7 @@ export function RuntimesPage({
   function applyProfileToForm(profile: ModelRuntimeProfile | undefined) {
     setDevice(profile?.device ?? "auto");
     setCtxSize(String(profile?.ctx_size ?? 8192));
+    setParallel(String(profile?.parallel ?? 1));
     setGpuLayers(profile?.n_gpu_layers ?? "auto");
     setFlashAttn(profile?.flash_attn ?? "auto");
     setCacheType(profile?.cache_type_k ?? "q8_0");
@@ -186,7 +189,7 @@ export function RuntimesPage({
         preset_name: selectedPresetName || undefined,
         ctx_size: Number.parseInt(ctxSize, 10) || 8192,
         n_gpu_layers: gpuLayers.trim() || "auto",
-        parallel: 1,
+        parallel: Math.min(64, Math.max(1, Number.parseInt(parallel, 10) || 1)),
         flash_attn: flashAttn,
         cache_type_k: cacheType,
         cache_type_v: cacheType,
@@ -501,6 +504,21 @@ export function RuntimesPage({
               </div>
 
               <div>
+                <label htmlFor="launch-parallel" className="block text-sm font-medium text-[#2d323b]">
+                  Parallel Slots
+                </label>
+                <input
+                  id="launch-parallel"
+                  type="number"
+                  min={1}
+                  max={64}
+                  value={parallel}
+                  onChange={(e) => setParallel(e.target.value)}
+                  className="mt-1 w-full rounded border border-[#d6d2c9] bg-white px-3 py-2 font-mono text-sm text-[#16181d]"
+                />
+              </div>
+
+              <div>
                 <label htmlFor="launch-ngl" className="block text-sm font-medium text-[#2d323b]">
                   GPU Layers (-ngl)
                 </label>
@@ -596,6 +614,12 @@ export function RuntimesPage({
           </form>
         </div>
       )}
+
+      <RemoteRuntimesSection
+        runtimes={runtimes}
+        models={models}
+        onRefresh={onRefresh}
+      />
     </div>
   );
 }

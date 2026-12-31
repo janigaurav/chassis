@@ -5,11 +5,14 @@ from __future__ import annotations
 import os
 from pathlib import Path
 from typing import Any, Literal
+from urllib.parse import urlparse
 
 import yaml
 from pydantic import BaseModel, Field, ValidationError, field_validator
 
 from app.core.exceptions import ConfigurationError
+
+_LOCAL_HOSTS = ("127.0.0.1", "localhost", "::1")
 
 LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
 
@@ -64,10 +67,27 @@ class LlamaCppRuntimeSettings(BaseModel):
     default_device: str = "auto"
     presets_file: str | None = None
 
+    @field_validator("default_host")
+    @classmethod
+    def validate_default_host(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("runtimes.llama_cpp.default_host cannot be empty")
+        return cleaned
+
 
 class OllamaRuntimeSettings(BaseModel):
     enabled: bool = True
     endpoint: str = "http://127.0.0.1:11434"
+
+    @field_validator("endpoint")
+    @classmethod
+    def validate_endpoint(cls, value: str) -> str:
+        cleaned = value.strip()
+        parsed = urlparse(cleaned)
+        if parsed.scheme not in ("http", "https") or not parsed.hostname:
+            raise ValueError("runtimes.ollama.endpoint must be a valid http(s) URL")
+        return cleaned
 
 
 class RuntimesSettings(BaseModel):
@@ -222,13 +242,24 @@ def load_config(config_path: Path | None = None, repo_root: Path | None = None) 
         raise ConfigurationError(f"Configuration validation failed: {exc}") from exc
 
     if not config.security.external_access:
-        if config.app.host not in ("127.0.0.1", "localhost", "::1"):
+        if config.app.host not in _LOCAL_HOSTS:
             raise ConfigurationError(
                 "app.host must remain local unless security.external_access is true"
             )
-        if config.gateway.host not in ("127.0.0.1", "localhost", "::1"):
+        if config.gateway.host not in _LOCAL_HOSTS:
             raise ConfigurationError(
                 "gateway.host must remain local unless security.external_access is true"
+            )
+        if config.runtimes.llama_cpp.default_host not in _LOCAL_HOSTS:
+            raise ConfigurationError(
+                "runtimes.llama_cpp.default_host must remain local unless "
+                "security.external_access is true"
+            )
+        ollama_host = urlparse(config.runtimes.ollama.endpoint).hostname
+        if ollama_host not in _LOCAL_HOSTS:
+            raise ConfigurationError(
+                "runtimes.ollama.endpoint must remain local unless "
+                "security.external_access is true"
             )
 
     return config

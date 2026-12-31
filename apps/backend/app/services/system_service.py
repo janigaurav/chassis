@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import subprocess
 import time
 from pathlib import Path
@@ -17,14 +18,17 @@ from app.hardware import detect_hardware_snapshot
 from app.models.setting import Setting
 from app.runtimes.llama_cpp import find_llama_server
 
+logger = logging.getLogger("chassis.system")
+
 
 def check_database_health(db: Session) -> tuple[bool, str | None]:
     """Verify SQLite connectivity via a minimal SELECT 1 query."""
     try:
         db.execute(text("SELECT 1"))
         return True, None
-    except SQLAlchemyError as exc:
-        return False, str(exc)
+    except SQLAlchemyError:
+        logger.exception("Database health check failed")
+        return False, "Database query failed."
 
 
 def get_system_health(
@@ -42,7 +46,7 @@ def get_system_health(
         "uptime_seconds": round(uptime, 2),
         "database": {
             "status": "connected" if db_ok else "error",
-            "path": str(config.database_path),
+            "path": config.database_path.name,
             "error": db_error,
         },
         "control_plane": {
@@ -100,7 +104,12 @@ def read_control_plane_logs(logs_dir: Path, lines: int = 100) -> dict[str, Any]:
 def get_persisted_settings(db: Session) -> dict[str, Any]:
     """Load persisted user setting overrides from SQLite."""
     rows = db.execute(select(Setting).order_by(Setting.key)).scalars().all()
-    hidden_prefixes = ("security.api_key_", "model_profile.", "llama_preset.")
+    hidden_prefixes = (
+        "security.api_key_",
+        "model_profile.",
+        "llama_preset.",
+        "runtime_secret.",
+    )
     return {
         row.key: row.value_json
         for row in rows

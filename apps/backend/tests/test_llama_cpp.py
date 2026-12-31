@@ -19,6 +19,7 @@ from app.runtimes.base import (
     RuntimeState,
 )
 from app.runtimes.llama_cpp import (
+    RuntimeExecutionError,
     build_launch_args,
     parse_supported_flags,
     parse_version_output,
@@ -91,6 +92,27 @@ def test_build_launch_args_respects_supported_flags(tmp_path: Path) -> None:
     # Not in `supported`, so omitted cleanly:
     assert "-ctk" not in args
     assert "--mmproj" not in args
+
+    # An empty probed flag set must not be treated as "support everything".
+    empty_probe = build_launch_args(exe, cfg, set())
+    assert "--jinja" not in empty_probe
+    assert "-ctk" not in empty_probe
+    assert "-dev" not in empty_probe
+    assert "--model" in empty_probe
+
+    missing_model = RuntimeLaunchConfig(
+        instance_id="inst-2",
+        runtime_id="rt-1",
+        model_id="m-1",
+        model_path=None,
+        host="127.0.0.1",
+        port=8081,
+    )
+    try:
+        build_launch_args(exe, missing_model, supported)
+        raise AssertionError("Expected RuntimeExecutionError")
+    except RuntimeExecutionError as exc:
+        assert exc.code == "model_file_missing"
 
 
 def test_runtime_lifecycle_api_with_mocked_adapter(
@@ -176,3 +198,21 @@ def test_runtime_lifecycle_api_with_mocked_adapter(
         stop_res = client.post(f"/api/v1/runtimes/{rt_id}/stop", json={"instance_id": inst_id})
         assert stop_res.status_code == 200
         assert stop_res.json()["instance"]["status"] == "stopped"
+
+
+def test_persisted_disable_blocks_llama_start(test_config: ChassisConfig) -> None:
+    app = create_app(test_config)
+    with TestClient(app) as client:
+        runtimes = client.get("/api/v1/runtimes").json()["runtimes"]
+        rt = next(item for item in runtimes if item["type"] == "llama.cpp")
+        update = client.put(
+            "/api/v1/settings",
+            json={"settings": {"runtimes.llama_cpp.enabled": False}},
+        )
+        assert update.status_code == 200
+        res = client.post(
+            f"/api/v1/runtimes/{rt['id']}/start",
+            json={"model_id": "does-not-matter"},
+        )
+        assert res.status_code == 400
+        assert "disabled" in res.json()["detail"]

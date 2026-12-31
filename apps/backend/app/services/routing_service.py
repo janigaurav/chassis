@@ -15,6 +15,7 @@ from app.models.alias import ModelAlias
 from app.models.model import Model
 from app.models.runtime import Runtime, RuntimeInstance
 from app.runtimes.base import RuntimeState
+from app.runtimes.remote_openai import REMOTE_RUNTIME_TYPE
 from app.services.runtime_service import RuntimeManager, StartRuntimeParams
 
 _ALIAS_NAME_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$")
@@ -41,6 +42,7 @@ class ResolvedAliasTarget:
     backend_type: str
     endpoint: str
     instance_id: str
+    api_key: str | None = None
 
 
 def _validate_alias_name(alias: str) -> str:
@@ -93,18 +95,23 @@ def list_aliases(db: Session, runtime_manager: RuntimeManager) -> list[dict[str,
     for row in rows:
         model = models_by_id.get(row.model_id)
         instance = instances_by_id.get(row.runtime_instance_id) if row.runtime_instance_id else None
-        if instance is None:
-            instance = _find_ready_instance_for_model(db, runtime_manager, row.model_id)
-        elif instance.status in (
+        if instance is not None and instance.status in (
             RuntimeState.STARTING.value,
             RuntimeState.LOADING.value,
             RuntimeState.READY.value,
         ):
             runtime_manager.check_health(db, instance.runtime_id, instance.id)
+        if instance is None or instance.status not in (
+            RuntimeState.STARTING.value,
+            RuntimeState.LOADING.value,
+            RuntimeState.READY.value,
+        ):
+            fallback_instance = _find_ready_instance_for_model(db, runtime_manager, row.model_id)
+            if fallback_instance is not None:
+                instance = fallback_instance
 
         runtime = runtimes_by_id.get(instance.runtime_id) if instance else None
-        handle = runtime_manager.llama_cpp.get_handle(instance.id) if instance else None
-        endpoint = handle.endpoint if handle else None
+        endpoint = runtime_manager.get_instance_endpoint(db, instance) if instance else None
         items.append(_serialize_alias(row, model, instance, runtime, endpoint))
     return items
 
@@ -253,6 +260,7 @@ def _find_ready_instance_for_model(
                     RuntimeState.STARTING.value,
                     RuntimeState.LOADING.value,
                     RuntimeState.READY.value,
+                    RuntimeState.UNHEALTHY.value,
                 ]
             ),
         )
@@ -285,30 +293,44 @@ def activate_alias(
 
     ready_instance = _find_ready_instance_for_model(db, runtime_manager, row.model_id)
     if ready_instance is None:
-        llama_rt = db.execute(
-            select(Runtime).where(Runtime.type == "llama.cpp")
-        ).scalar_one_or_none()
-        if llama_rt is None:
+        model = db.get(Model, row.model_id)
+        target_runtime: Runtime | None = None
+        if model is not None and model.local_path:
+            target_runtime = db.execute(
+                select(Runtime).where(Runtime.type == "llama.cpp")
+            ).scalar_one_or_none()
+        if target_runtime is None:
+            target_runtime = db.execute(
+                select(Runtime).where(Runtime.type == REMOTE_RUNTIME_TYPE).order_by(Runtime.name)
+            ).scalars().first()
+        if target_runtime is None:
             raise AliasResolutionError(
-                "No llama.cpp runtime registered to load model.",
+                "No llama.cpp or remote runtime registered to load model.",
                 code="runtime_unavailable",
                 status_code=503,
             )
 
-        started = runtime_manager.start_instance(
-            db,
-            runtime_id=llama_rt.id,
-            params=StartRuntimeParams(
-                model_id=row.model_id,
-                ctx_size=ctx_size,
-                device=device,
-                replace_active=True,
-            ),
-        )
+        try:
+            started = runtime_manager.start_instance(
+                db,
+                runtime_id=target_runtime.id,
+                params=StartRuntimeParams(
+                    model_id=row.model_id,
+                    ctx_size=ctx_size,
+                    device=device,
+                    replace_active=True,
+                ),
+            )
+        except ChassisError as exc:
+            raise AliasResolutionError(
+                exc.message,
+                code=exc.code,
+                status_code=503 if exc.code == "runtime_not_ready" else 400,
+            ) from exc
         deadline = time.monotonic() + wait_seconds
         state = started["status"]
         while time.monotonic() < deadline:
-            health = runtime_manager.check_health(db, llama_rt.id, started["id"])
+            health = runtime_manager.check_health(db, target_runtime.id, started["id"])
             state = health["state"]
             if state == RuntimeState.READY.value:
                 ready_instance = db.get(RuntimeInstance, started["id"])
@@ -369,12 +391,20 @@ def resolve_alias_target(
     instance: RuntimeInstance | None = None
     if row.runtime_instance_id:
         candidate = db.get(RuntimeInstance, row.runtime_instance_id)
-        if candidate is not None and candidate.model_id == row.model_id:
-            handle = runtime_manager.llama_cpp.get_handle(candidate.id)
-            if handle is not None:
-                health = runtime_manager.check_health(db, candidate.runtime_id, candidate.id)
-                if health["state"] == RuntimeState.READY.value:
-                    instance = candidate
+        if (
+            candidate is not None
+            and candidate.model_id == row.model_id
+            and candidate.status
+            in (
+                RuntimeState.STARTING.value,
+                RuntimeState.LOADING.value,
+                RuntimeState.READY.value,
+                RuntimeState.UNHEALTHY.value,
+            )
+        ):
+            health = runtime_manager.check_health(db, candidate.runtime_id, candidate.id)
+            if health["state"] == RuntimeState.READY.value:
+                instance = candidate
 
     if instance is None:
         instance = _find_ready_instance_for_model(db, runtime_manager, row.model_id)
@@ -387,19 +417,28 @@ def resolve_alias_target(
         )
 
     runtime = db.get(Runtime, instance.runtime_id)
-    handle = runtime_manager.llama_cpp.get_handle(instance.id)
-    if runtime is None or handle is None:
+    endpoint = (
+        runtime_manager.get_instance_endpoint(db, instance) if runtime is not None else None
+    )
+    if runtime is None or endpoint is None:
         raise AliasResolutionError(
             f"Runtime for alias '{requested_alias}' is unavailable.",
             code="runtime_unavailable",
             status_code=503,
         )
 
+    upstream_model_name = model.name
+    if runtime.type == REMOTE_RUNTIME_TYPE:
+        configured = (instance.config_json or {}).get("remote_model_name")
+        if isinstance(configured, str) and configured.strip():
+            upstream_model_name = configured.strip()
+
     return ResolvedAliasTarget(
         alias=row.alias,
         model_id=model.id,
-        model_name=model.name,
+        model_name=upstream_model_name,
         backend_type=runtime.type,
-        endpoint=handle.endpoint,
+        endpoint=endpoint,
         instance_id=instance.id,
+        api_key=runtime_manager.get_instance_auth_token(db, instance),
     )

@@ -122,3 +122,21 @@ def test_build_launch_args_includes_models_ini_flags(tmp_path: Path) -> None:
     assert "--reasoning" in args and "off" in args
     assert "--spec-type" in args and "ngram-mod" in args
     assert "--spec-ngram-mod-n-match" in args and "16" in args
+
+
+def test_import_models_ini_rejects_out_of_range_preset(
+    test_config: ChassisConfig,
+    tmp_path: Path,
+) -> None:
+    ini_file = tmp_path / "models.ini"
+    ini_file.write_text(
+        "\n".join(["[BadPreset]", "ctx-size = 10", "temp = 0.5"]),
+        encoding="utf-8",
+    )
+
+    app = create_app(test_config)
+    with TestClient(app) as client:
+        res = client.post("/api/v1/models/import-presets", json={"path": str(ini_file)})
+        assert res.status_code == 400
+        assert "BadPreset" in res.json()["detail"]
+        assert "ctx_size" in res.json()["detail"]

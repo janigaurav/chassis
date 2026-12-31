@@ -82,10 +82,21 @@ export interface ModelRuntimeProfile {
   fit_target?: number;
   fit_ctx?: number;
   mmproj_offload?: boolean;
+  image_max_tokens?: number;
   reasoning?: "on" | "off" | "auto";
   embeddings?: boolean;
   pooling?: string;
+  temp?: number;
+  top_p?: number;
+  top_k?: number;
+  min_p?: number;
+  presence_penalty?: number;
+  repeat_penalty?: number;
   spec_type?: string;
+  spec_ngram_mod_n_match?: number;
+  spec_ngram_mod_n_min?: number;
+  spec_ngram_mod_n_max?: number;
+  jinja?: boolean;
 }
 
 export interface LlamaPresetItem {
@@ -141,6 +152,7 @@ export interface RuntimeItem {
   version: string | null;
   build: string | null;
   executable_path: string | null;
+  endpoint: string | null;
   status: string;
   managed: boolean;
   available: boolean;

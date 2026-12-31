@@ -11,6 +11,8 @@ from sqlalchemy.orm import Session
 
 from app.core.exceptions import ChassisError
 from app.models.model import Model
+from app.models.runtime import RuntimeInstance
+from app.models.setting import Setting
 
 _GGUF_MAGIC = b"GGUF"
 _SHARD_RE = re.compile(
@@ -42,15 +44,48 @@ def is_valid_gguf_file(path: Path) -> bool:
         return False
 
 
+def _mmproj_match_tokens(stem: str) -> set[str]:
+    without_quant = _QUANT_RE.sub(" ", stem.lower())
+    tokens: set[str] = set()
+    for token in re.split(r"[-_.]+", without_quant):
+        if len(token) < 2:
+            continue
+        if re.fullmatch(r"(?:iq|q)\d+[a-z0-9]*", token):
+            continue
+        tokens.add(token)
+    return tokens
+
+
 def find_sibling_mmproj(model_path: Path) -> Path | None:
     """Locate a multimodal projector GGUF in the same folder when present."""
     parent = model_path.parent
     if not parent.is_dir():
         return None
-    for candidate in sorted(parent.glob("*.gguf")):
-        if "mmproj" in candidate.name.lower() and is_valid_gguf_file(candidate):
-            return candidate
-    return None
+    candidates = [
+        candidate
+        for candidate in sorted(parent.glob("*.gguf"))
+        if "mmproj" in candidate.name.lower() and is_valid_gguf_file(candidate)
+    ]
+    if not candidates:
+        return None
+    if len(candidates) == 1:
+        return candidates[0]
+
+    model_tokens = _mmproj_match_tokens(model_path.stem)
+    best_candidate: Path | None = None
+    best_score = 0
+    tied = False
+    for candidate in candidates:
+        score = len(model_tokens & _mmproj_match_tokens(candidate.stem))
+        if score > best_score:
+            best_score = score
+            best_candidate = candidate
+            tied = False
+        elif score == best_score and score > 0:
+            tied = True
+    if best_score == 0 or tied:
+        return None
+    return best_candidate
 
 
 def _compute_model_size(model_path: Path) -> int:
@@ -201,6 +236,24 @@ def delete_model(db: Session, model_id: str) -> bool:
     model = db.get(Model, model_id)
     if model is None:
         return False
+    active_instance = (
+        db.execute(
+            select(RuntimeInstance).where(
+                RuntimeInstance.model_id == model_id,
+                RuntimeInstance.status.in_(("starting", "loading", "ready", "unhealthy")),
+            )
+        )
+        .scalars()
+        .first()
+    )
+    if active_instance is not None:
+        raise ModelImportError(
+            "Stop the active runtime instance for this model before unregistering it.",
+            code="model_in_use",
+        )
+    profile_row = db.get(Setting, f"model_profile.{model_id}")
+    if profile_row is not None:
+        db.delete(profile_row)
     db.delete(model)
     db.commit()
     return True

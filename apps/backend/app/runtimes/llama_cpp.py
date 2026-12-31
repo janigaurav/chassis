@@ -23,6 +23,7 @@ from app.runtimes.base import (
     RuntimeInstanceHandle,
     RuntimeLaunchConfig,
     RuntimeState,
+    format_http_endpoint,
 )
 
 logger = logging.getLogger("chassis.runtime.llama_cpp")
@@ -101,7 +102,9 @@ def parse_supported_flags(help_output: str) -> set[str]:
 
 
 def _flag_supported(supported_flags: set[str] | None, *candidates: str) -> bool:
-    if not supported_flags:
+    # ``None`` means probing did not run (tests/standalone callers): allow flags.
+    # An empty set means probing ran but found no flags, so do not guess.
+    if supported_flags is None:
         return True
     return any(flag in supported_flags for flag in candidates)
 
@@ -112,6 +115,11 @@ def build_launch_args(
     supported_flags: set[str] | None = None,
 ) -> list[str]:
     """Construct structured llama-server CLI arguments (no shell=True)."""
+    if config.model_path is None:
+        raise RuntimeExecutionError(
+            "llama.cpp requires a local model file path.",
+            code="model_file_missing",
+        )
     if not config.model_path.is_file():
         raise RuntimeExecutionError(
             f"Model file not found: {config.model_path}",
@@ -363,7 +371,7 @@ class LlamaCppAdapter(RuntimeAdapter):
             pid=proc.pid,
             port=config.port,
             host=config.host,
-            endpoint=f"http://{config.host}:{config.port}",
+            endpoint=format_http_endpoint(config.host, config.port),
             log_path=log_path,
             command_args=args,
             state=RuntimeState.STARTING,
@@ -414,6 +422,14 @@ class LlamaCppAdapter(RuntimeAdapter):
 
         with self._lock:
             self._processes.pop(instance_id, None)
+            self._monotonic_start.pop(instance_id, None)
+            stopped_ids = [
+                key
+                for key, item in self._handles.items()
+                if item.state in (RuntimeState.STOPPED, RuntimeState.FAILED)
+            ]
+            for stale_id in stopped_ids[:-20]:
+                self._handles.pop(stale_id, None)
 
         logger.info("Stopped llama-server instance=%s", instance_id)
         return True
@@ -490,7 +506,12 @@ class LlamaCppAdapter(RuntimeAdapter):
             )
         except httpx.RequestError as exc:
             elapsed = time.monotonic() - started_mono
-            if elapsed < 10.0 and handle.state in (RuntimeState.STARTING, RuntimeState.LOADING):
+            still_alive = proc is not None and proc.poll() is None
+            if (
+                still_alive
+                and elapsed < 120.0
+                and handle.state in (RuntimeState.STARTING, RuntimeState.LOADING)
+            ):
                 return RuntimeHealth(
                     state=RuntimeState.STARTING,
                     detail="Waiting for llama-server HTTP listener",

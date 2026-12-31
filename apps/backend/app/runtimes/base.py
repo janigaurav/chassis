@@ -37,12 +37,24 @@ class RuntimeInfo:
     supported_flags: list[str] = field(default_factory=list)
 
 
+def format_url_host(host: str) -> str:
+    """Wrap bare IPv6 hosts for use in URLs."""
+    cleaned = host.strip()
+    if ":" in cleaned and not cleaned.startswith("["):
+        return f"[{cleaned}]"
+    return cleaned
+
+
+def format_http_endpoint(host: str, port: int) -> str:
+    return f"http://{format_url_host(host)}:{port}"
+
+
 @dataclass
 class RuntimeLaunchConfig:
     instance_id: str
     runtime_id: str
     model_id: str
-    model_path: Path
+    model_path: Path | None
     host: str
     port: int
     ctx_size: int = 8192
@@ -73,6 +85,9 @@ class RuntimeLaunchConfig:
     spec_ngram_mod_n_match: int | None = None
     spec_ngram_mod_n_min: int | None = None
     spec_ngram_mod_n_max: int | None = None
+    endpoint: str | None = None
+    api_key: str | None = None
+    model_name: str | None = None
 
 
 @dataclass
@@ -80,8 +95,8 @@ class RuntimeInstanceHandle:
     instance_id: str
     runtime_id: str
     model_id: str
-    pid: int
-    port: int
+    pid: int | None
+    port: int | None
     host: str
     endpoint: str
     log_path: Path
@@ -128,3 +143,11 @@ class RuntimeAdapter(ABC):
     @abstractmethod
     def get_endpoint(self, instance_id: str) -> str:
         """Return the backend HTTP endpoint for an instance."""
+
+    def get_handle(self, instance_id: str) -> RuntimeInstanceHandle | None:
+        """Return the in-memory handle for an instance, if tracked."""
+        return None
+
+    def get_auth_token(self, instance_id: str) -> str | None:
+        """Return an upstream bearer token for an instance, if required."""
+        return None

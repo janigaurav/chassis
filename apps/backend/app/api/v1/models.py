@@ -139,13 +139,17 @@ def import_models(
         raise HTTPException(status_code=status_code, detail=exc.message) from exc
 
     preset_summary: dict[str, Any] | None = None
-    candidate_ini = target.expanduser().resolve() / "models.ini" if target.is_dir() else None
-    if candidate_ini is not None and candidate_ini.is_file():
-        preset_summary = import_models_ini(db, candidate_ini)
-    elif config.runtimes.llama_cpp.presets_file:
-        configured_ini = config.resolve_path(config.runtimes.llama_cpp.presets_file)
-        if configured_ini.is_file():
-            preset_summary = import_models_ini(db, configured_ini)
+    expanded_target = target.expanduser().resolve()
+    candidate_ini = expanded_target / "models.ini" if expanded_target.is_dir() else None
+    try:
+        if candidate_ini is not None and candidate_ini.is_file():
+            preset_summary = import_models_ini(db, candidate_ini)
+        elif config.runtimes.llama_cpp.presets_file:
+            configured_ini = config.resolve_path(config.runtimes.llama_cpp.presets_file)
+            if configured_ini.is_file():
+                preset_summary = import_models_ini(db, configured_ini)
+    except PresetImportError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=exc.message) from exc
 
     return {
         "imported_count": len(imported),
@@ -156,7 +160,13 @@ def import_models(
 
 @router.delete("/{model_id}")
 def remove_model(model_id: str, db: Annotated[Session, Depends(get_db)]) -> dict[str, Any]:
-    deleted = delete_model(db, model_id)
+    try:
+        deleted = delete_model(db, model_id)
+    except ModelImportError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=exc.message,
+        ) from exc
     if not deleted:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,

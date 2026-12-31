@@ -11,6 +11,7 @@ Local LLM orchestrator and OpenAI-compatible gateway for coding agents. It runs 
 - File and console logging with bearer token redaction, plus PID and port checks (`chassis start`, `chassis stop`, `chassis status`)
 - Local GGUF validation and directory import (`/api/v1/models/import`), including multimodal `mmproj` pairing, multi-part shard detection, and `llama.cpp` `models.ini` per-model preset import (`/api/v1/models/import-presets`)
 - `llama.cpp` (`llama-server`) discovery, version and device probing, supervised start/stop/restart, health checks, and runtime logs (`/api/v1/runtimes`)
+- Remote OpenAI-compatible endpoints (`remote_openai`) for Colab, Kaggle, or Hugging Face tunnels: register an endpoint and optional API key (`POST /api/v1/runtimes/remote`), probe `/v1/models`, and let the gateway inject upstream bearer authentication without returning the key to clients
 - Model alias CRUD and readiness-gated activation (`/api/v1/aliases`), SSE streaming and non-streaming `/v1/chat/completions`, payload sanitization, and rotatable local API key auth (`/api/v1/settings/api-key`)
 - Local React, TypeScript, Vite, and Tailwind CSS dashboard (`Overview`, `Models`, `Runtimes`, `API & Integrations`, `Hardware`, `Settings`, `Logs`)
 
