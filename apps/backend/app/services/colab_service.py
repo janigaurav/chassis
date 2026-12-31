@@ -822,6 +822,7 @@ def main():
     server_log_fh = server_log.open("ab")
     server_process = None
     tunnel_process = None
+    active_extra_flags = []
     try:
         for attempt, extra_flags in enumerate([tuned_flags, []]):
             server_process = subprocess.Popen(
@@ -832,6 +833,7 @@ def main():
             )
             try:
                 wait_for_local_server(port, api_key, server_process, timeout=600)
+                active_extra_flags = extra_flags
                 break
             except RuntimeError:
                 exited = server_process.poll() is not None
@@ -899,18 +901,58 @@ def main():
 
         started_at = time.time()
         last_heartbeat = started_at
+        server_restarts = 0
+        tunnel_restarts = 0
+        max_restarts = 3
         while True:
             time.sleep(10)
             if server_process.poll() is not None:
                 tail = log_tail(server_log)
+                if server_restarts < max_restarts:
+                    server_restarts += 1
+                    wait_s = min(15, 3 * server_restarts)
+                    log(
+                        f"llama-server exited with code {server_process.returncode}. "
+                        f"Watchdog restarting in {wait_s}s ({server_restarts}/{max_restarts})..."
+                    )
+                    if tail:
+                        log("Last llama-server log lines:\n" + tail)
+                    time.sleep(wait_s)
+                    server_process = subprocess.Popen(
+                        server_command(active_extra_flags),
+                        stdout=server_log_fh,
+                        stderr=subprocess.STDOUT,
+                        env=server_env,
+                    )
+                    wait_for_local_server(port, api_key, server_process, timeout=600)
+                    log("llama-server restarted and ready.")
+                    continue
                 raise RuntimeError(
-                    f"llama-server exited with code {server_process.returncode}. "
-                    f"See {server_log}"
+                    f"llama-server exited with code {server_process.returncode} "
+                    f"after {max_restarts} watchdog restarts. See {server_log}"
                     + (f"\n--- {server_log.name} (last lines) ---\n{tail}" if tail else "")
                 )
             if tunnel_process.poll() is not None:
+                if tunnel_restarts < max_restarts:
+                    tunnel_restarts += 1
+                    wait_s = min(15, 3 * tunnel_restarts)
+                    log(
+                        f"cloudflared exited with code {tunnel_process.returncode}. "
+                        f"Watchdog restarting tunnel in {wait_s}s "
+                        f"({tunnel_restarts}/{max_restarts})..."
+                    )
+                    time.sleep(wait_s)
+                    tunnel_process, public_url = start_tunnel(cloudflared, port)
+                    print("\n" + "=" * 72, flush=True)
+                    print("TUNNEL RESTARTED - UPDATE ENDPOINT IN CHASSIS", flush=True)
+                    print(f"CHASSIS_ENDPOINT={public_url}", flush=True)
+                    print(f"CHASSIS_API_KEY={api_key}", flush=True)
+                    print(f"CHASSIS_MODEL_ID={model_name}", flush=True)
+                    print("=" * 72, flush=True)
+                    continue
                 raise RuntimeError(
-                    f"cloudflared exited with code {tunnel_process.returncode}. "
+                    f"cloudflared exited with code {tunnel_process.returncode} "
+                    f"after {max_restarts} watchdog restarts. "
                     f"See {LOG_DIR / 'cloudflared.log'}"
                 )
             now = time.time()
