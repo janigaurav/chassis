@@ -1,7 +1,10 @@
 import type {
   AliasItem,
   ApiKeyInfo,
+  DownloadJobItem,
   GatewayRequestItem,
+  HfModelSearchItem,
+  HfRepoFilesResponse,
   LlamaPresetItem,
   LocalVersionInfo,
   LogsResponse,
@@ -124,6 +127,68 @@ export function importPresets(
 
 export function deleteModel(modelId: string): Promise<{ deleted: boolean; id: string }> {
   return requestJson<{ deleted: boolean; id: string }>(`/api/v1/models/${modelId}`, {
+    method: "DELETE",
+  });
+}
+
+export function searchHfModels(
+  query: string,
+  limit = 12,
+  hfToken?: string,
+): Promise<{ results: HfModelSearchItem[] }> {
+  return requestJson<{ results: HfModelSearchItem[] }>("/api/v1/models/search", {
+    method: "POST",
+    body: JSON.stringify({ query, limit, hf_token: hfToken?.trim() || null }),
+  });
+}
+
+export function fetchHfRepoFiles(repoId: string): Promise<HfRepoFilesResponse> {
+  const encodedRepo = repoId
+    .split("/")
+    .map((part) => encodeURIComponent(part))
+    .join("/");
+  return requestJson<HfRepoFilesResponse>(`/api/v1/models/hf/${encodedRepo}/files`);
+}
+
+export function fetchDownloads(limit = 30): Promise<{ downloads: DownloadJobItem[] }> {
+  return requestJson<{ downloads: DownloadJobItem[] }>(`/api/v1/models/downloads?limit=${limit}`);
+}
+
+export function startModelDownload(payload: {
+  repo_id: string;
+  filename: string;
+  size_bytes?: number | null;
+  license?: string | null;
+  hf_token?: string;
+}): Promise<{ job: DownloadJobItem; already_exists: boolean }> {
+  return requestJson<{ job: DownloadJobItem; already_exists: boolean }>("/api/v1/models/download", {
+    method: "POST",
+    body: JSON.stringify({
+      repo_id: payload.repo_id,
+      filename: payload.filename,
+      size_bytes: payload.size_bytes ?? null,
+      license: payload.license ?? null,
+      hf_token: payload.hf_token?.trim() || null,
+    }),
+  });
+}
+
+export function resumeModelDownload(
+  jobId: string,
+  hfToken?: string,
+): Promise<{ job: DownloadJobItem }> {
+  return requestJson<{ job: DownloadJobItem }>(`/api/v1/models/downloads/${jobId}/resume`, {
+    method: "POST",
+    body: JSON.stringify({ hf_token: hfToken?.trim() || null }),
+  });
+}
+
+export function cancelModelDownload(
+  jobId: string,
+  deletePartial = false,
+): Promise<{ job: DownloadJobItem }> {
+  const qs = deletePartial ? "?delete_partial=true" : "";
+  return requestJson<{ job: DownloadJobItem }>(`/api/v1/models/downloads/${jobId}${qs}`, {
     method: "DELETE",
   });
 }

@@ -20,6 +20,7 @@ from app.core.logging import close_logging, configure_logging
 from app.core.security import ensure_local_api_key
 from app.gateway.base import GatewayMetricsBuffer
 from app.models.database import create_db_engine, create_session_factory, run_migrations
+from app.services.download_service import DownloadManager
 from app.services.preset_service import import_models_ini
 from app.services.runtime_service import RuntimeManager
 from app.services.system_service import check_database_health
@@ -40,10 +41,12 @@ def create_app(config: ChassisConfig | None = None) -> FastAPI:
         engine = create_db_engine(resolved_config.database_path)
         session_factory = create_session_factory(engine)
         runtime_manager = RuntimeManager(resolved_config)
+        download_manager = DownloadManager(resolved_config, session_factory)
         gateway_metrics = GatewayMetricsBuffer()
         with session_factory() as db:
             ensure_local_api_key(db, resolved_config)
             runtime_manager.reconcile_orphaned_db_instances(db)
+            download_manager.reconcile_interrupted_jobs(db)
             runtime_manager.detect_runtimes(db)
             if resolved_config.runtimes.llama_cpp.presets_file:
                 presets_path = resolved_config.resolve_path(
@@ -56,6 +59,7 @@ def create_app(config: ChassisConfig | None = None) -> FastAPI:
         app.state.engine = engine
         app.state.session_factory = session_factory
         app.state.runtime_manager = runtime_manager
+        app.state.download_manager = download_manager
         app.state.gateway_metrics = gateway_metrics
         app.state.gateway_active = getattr(app.state, "gateway_active", False)
         app.state.started_at = time.monotonic()
@@ -69,6 +73,7 @@ def create_app(config: ChassisConfig | None = None) -> FastAPI:
         try:
             yield
         finally:
+            download_manager.shutdown()
             runtime_manager.shutdown()
             engine.dispose()
             logger.info("Chassis control plane stopped cleanly")

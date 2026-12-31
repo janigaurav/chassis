@@ -9,8 +9,9 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_config, get_db
+from app.api.deps import get_config, get_db, get_download_manager
 from app.core.config import ChassisConfig
+from app.services.download_service import DownloadError, DownloadManager
 from app.services.model_service import (
     ModelImportError,
     delete_model,
@@ -40,6 +41,24 @@ class ImportPresetsRequest(BaseModel):
     path: str | None = Field(default=None, description="Path to llama.cpp models.ini file")
 
 
+class SearchModelsRequest(BaseModel):
+    query: str = Field(..., min_length=1, max_length=200)
+    limit: int = Field(default=12, ge=1, le=30)
+    hf_token: str | None = Field(default=None, max_length=512)
+
+
+class StartDownloadRequest(BaseModel):
+    repo_id: str = Field(..., min_length=3, max_length=255)
+    filename: str = Field(..., min_length=5, max_length=512)
+    size_bytes: int | None = Field(default=None, ge=0)
+    license: str | None = Field(default=None, max_length=128)
+    hf_token: str | None = Field(default=None, max_length=512)
+
+
+class ResumeDownloadRequest(BaseModel):
+    hf_token: str | None = Field(default=None, max_length=512)
+
+
 @router.get("")
 def read_models(db: Annotated[Session, Depends(get_db)]) -> dict[str, Any]:
     items = [serialize_model(item, get_model_profile(db, item.id)) for item in list_models(db)]
@@ -52,6 +71,108 @@ def read_presets(
     model_id: str | None = Query(default=None),
 ) -> dict[str, Any]:
     return {"presets": list_presets(db, model_id=model_id)}
+
+
+@router.post("/search")
+def search_models_endpoint(
+    payload: SearchModelsRequest,
+    download_manager: Annotated[DownloadManager, Depends(get_download_manager)],
+) -> dict[str, Any]:
+    try:
+        results = download_manager.search_hf_models(
+            payload.query,
+            limit=payload.limit,
+            hf_token=payload.hf_token,
+        )
+    except DownloadError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+    return {"results": results}
+
+
+@router.get("/hf/{repo_id:path}/files")
+def list_hf_repo_files_endpoint(
+    repo_id: str,
+    download_manager: Annotated[DownloadManager, Depends(get_download_manager)],
+) -> dict[str, Any]:
+    try:
+        return download_manager.list_repo_gguf_files(repo_id)
+    except DownloadError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+
+
+@router.get("/downloads")
+def list_downloads_endpoint(
+    db: Annotated[Session, Depends(get_db)],
+    download_manager: Annotated[DownloadManager, Depends(get_download_manager)],
+    limit: int = Query(default=30, ge=1, le=100),
+) -> dict[str, Any]:
+    return {"downloads": download_manager.list_jobs(db, limit=limit)}
+
+
+@router.get("/downloads/{job_id}")
+def get_download_endpoint(
+    job_id: str,
+    db: Annotated[Session, Depends(get_db)],
+    download_manager: Annotated[DownloadManager, Depends(get_download_manager)],
+) -> dict[str, Any]:
+    item = download_manager.get_job(db, job_id)
+    if item is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Download job '{job_id}' not found.",
+        )
+    return {"job": item}
+
+
+@router.post("/download", status_code=status.HTTP_202_ACCEPTED)
+def start_download_endpoint(
+    payload: StartDownloadRequest,
+    db: Annotated[Session, Depends(get_db)],
+    download_manager: Annotated[DownloadManager, Depends(get_download_manager)],
+) -> dict[str, Any]:
+    try:
+        return download_manager.start_download(
+            db,
+            repo_id=payload.repo_id,
+            filename=payload.filename,
+            expected_size_bytes=payload.size_bytes,
+            license_id=payload.license,
+            hf_token=payload.hf_token,
+        )
+    except DownloadError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+
+
+@router.post("/downloads/{job_id}/resume", status_code=status.HTTP_202_ACCEPTED)
+def resume_download_endpoint(
+    job_id: str,
+    db: Annotated[Session, Depends(get_db)],
+    download_manager: Annotated[DownloadManager, Depends(get_download_manager)],
+    payload: ResumeDownloadRequest | None = None,
+) -> dict[str, Any]:
+    try:
+        job = download_manager.resume_job(
+            db,
+            job_id,
+            hf_token=payload.hf_token if payload else None,
+        )
+    except DownloadError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+    return {"job": job}
+
+
+@router.delete("/downloads/{job_id}")
+def cancel_download_endpoint(
+    job_id: str,
+    db: Annotated[Session, Depends(get_db)],
+    download_manager: Annotated[DownloadManager, Depends(get_download_manager)],
+    delete_partial: bool = Query(default=False),
+) -> dict[str, Any]:
+    try:
+        job = download_manager.cancel_job(db, job_id, delete_partial=delete_partial)
+    except DownloadError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+    return {"job": job}
 
 
 @router.post("/import-presets")

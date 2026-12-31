@@ -25,7 +25,8 @@ Open `http://127.0.0.1:8787` in your browser. Press `Ctrl+C` to stop.
 
 ## Features
 
-- **Unified OpenAI gateway (`:4000/v1`):** Model aliases, readiness-gated switching, SSE streaming, payload sanitization, and rotatable local API keys (`ch_local_*`).
+- **Unified OpenAI gateway (`:4000/v1`):** Model aliases with single-hop pre-stream fallback routing, readiness-gated switching, SSE streaming, payload sanitization, and rotatable local API keys (`ch_local_*`).
+- **Model management & Hugging Face downloads:** Search GGUF repos on Hugging Face, inspect quantization, size, and license metadata, check free disk space, and download with pause/resume and GGUF header validation.
 - **Local `llama.cpp` management:** Binary discovery, GGUF import (with `mmproj` pairing and shard detection), `models.ini` preset import, supervised start/stop/restart, health checks, and logs.
 - **Remote OpenAI endpoints & experimental Colab T4 helper:** Register any user-owned OpenAI-compatible HTTPS endpoint with server-side Bearer key injection, or use the **experimental** one-cell Google Colab `.ipynb` generator.
 - **Local dashboard:** `Overview`, `Models`, `Runtimes` (with collapsible local hardware details), `API & Integrations` (OpenCode & curl), `Monitoring` (TTFT, `tok/s`, latency chart, error rate, toggleable host stats), `Settings` (with manual check & backup-safe self-update), and `Logs`.
@@ -44,10 +45,9 @@ Open `http://127.0.0.1:8787` in your browser. Press `Ctrl+C` to stop.
 
 ## Roadmap / TODO
 
-- **Model management (Phase 4):** Hugging Face GGUF search, metadata, resumable downloads, and disk management.
 - **Untested client integrations:** Aider, Continue, Cline / Roo Code, and Claude Code (requires Anthropic `/v1/messages` compatibility).
 - **Ollama adapter (Phase 3):** Discover and route through local Ollama instances.
-- **Reliability & packaging (Phases 6 and 7):** Automatic crash recovery/backoff and platform installers.
+- **Packaging (Phase 7):** Platform installers and desktop packaging.
 
 ## License
 

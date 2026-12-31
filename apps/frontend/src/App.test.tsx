@@ -151,6 +151,9 @@ describe("App", () => {
       if (url === "/api/v1/models/presets") {
         return new Response(JSON.stringify({ presets: [] }), { status: 200 });
       }
+      if (url.startsWith("/api/v1/models/downloads")) {
+        return new Response(JSON.stringify({ downloads: [] }), { status: 200 });
+      }
       if (url === "/api/v1/runtimes") {
         return new Response(JSON.stringify(mockRuntimes), { status: 200 });
       }
@@ -272,6 +275,9 @@ describe("App", () => {
       if (url === "/api/v1/models/presets") {
         return new Response(JSON.stringify({ presets: [] }), { status: 200 });
       }
+      if (url.startsWith("/api/v1/models/downloads")) {
+        return new Response(JSON.stringify({ downloads: [] }), { status: 200 });
+      }
       if (url === "/api/v1/runtimes") {
         return new Response(JSON.stringify(activeRuntimes), { status: 200 });
       }
@@ -342,6 +348,9 @@ describe("App", () => {
       }
       if (url === "/api/v1/models/presets") {
         return new Response(JSON.stringify({ presets: [] }), { status: 200 });
+      }
+      if (url.startsWith("/api/v1/models/downloads")) {
+        return new Response(JSON.stringify({ downloads: [] }), { status: 200 });
       }
       if (url === "/api/v1/runtimes") {
         return new Response(JSON.stringify(mockRuntimes), { status: 200 });

@@ -10,6 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.exceptions import ChassisError
+from app.models.download_job import DownloadJob
 from app.models.model import Model
 from app.models.runtime import RuntimeInstance
 from app.models.setting import Setting
@@ -250,6 +251,21 @@ def delete_model(db: Session, model_id: str) -> bool:
         raise ModelImportError(
             "Stop the active runtime instance for this model before unregistering it.",
             code="model_in_use",
+        )
+    active_download = (
+        db.execute(
+            select(DownloadJob).where(
+                DownloadJob.model_id == model_id,
+                DownloadJob.status.in_(("queued", "downloading")),
+            )
+        )
+        .scalars()
+        .first()
+    )
+    if active_download is not None:
+        raise ModelImportError(
+            "Cancel the active download for this model before unregistering it.",
+            code="model_downloading",
         )
     profile_row = db.get(Setting, f"model_profile.{model_id}")
     if profile_row is not None:

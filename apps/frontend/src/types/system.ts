@@ -129,6 +129,54 @@ export interface ModelItem {
   updated_at: string;
 }
 
+export interface HfModelSearchItem {
+  id: string;
+  author: string;
+  downloads: number;
+  likes: number;
+  last_modified: string | null;
+  pipeline_tag: string | null;
+  license: string | null;
+  gated: boolean;
+}
+
+export interface HfGgufFileItem {
+  filename: string;
+  size_bytes: number | null;
+  quantization: string | null;
+  parameters: string | null;
+  is_mmproj: boolean;
+}
+
+export interface HfRepoFilesResponse {
+  repo_id: string;
+  license: string | null;
+  gated: boolean;
+  downloads: number;
+  files: HfGgufFileItem[];
+  disk: {
+    total_bytes: number;
+    free_bytes: number;
+    used_bytes: number;
+  };
+}
+
+export interface DownloadJobItem {
+  id: string;
+  model_id: string;
+  model_name: string;
+  repository: string | null;
+  filename: string | null;
+  source_url: string;
+  destination_path: string;
+  total_bytes: number | null;
+  downloaded_bytes: number;
+  progress_percent: number | null;
+  status: "queued" | "downloading" | "completed" | "cancelled" | "failed" | string;
+  error: string | null;
+  resumable: boolean;
+}
+
 export interface RuntimeInstanceItem {
   id: string;
   runtime_id: string;

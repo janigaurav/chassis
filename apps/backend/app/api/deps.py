@@ -12,6 +12,7 @@ from app.core.config import ChassisConfig
 
 if TYPE_CHECKING:
     from app.gateway.base import GatewayMetricsBuffer
+    from app.services.download_service import DownloadManager
     from app.services.runtime_service import RuntimeManager
 
 
@@ -29,6 +30,10 @@ def get_runtime_manager(request: Request) -> RuntimeManager:
 
 def get_gateway_metrics(request: Request) -> GatewayMetricsBuffer:
     return request.app.state.gateway_metrics
+
+
+def get_download_manager(request: Request) -> DownloadManager:
+    return request.app.state.download_manager
 
 
 def get_db(request: Request) -> Generator[Session, None, None]:
