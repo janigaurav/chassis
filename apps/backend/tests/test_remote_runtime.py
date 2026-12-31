@@ -571,3 +571,23 @@ def test_remote_runtime_blank_api_key_removes_stored_secret(
         assert rejected.json()["detail"] == "Remote endpoint rejected the API key."
         assert fake_openai.requests[-1]["method"] == "GET"
         assert fake_openai.requests[-1]["authorization"] is None
+
+
+@pytest.mark.parametrize(
+    "blocked_url",
+    [
+        "http://169.254.169.254/latest/meta-data",
+        "http://169.254.170.2",
+        "http://[fe80::1]:8080",
+        "http://0.0.0.0:8080",
+        "http://[::]:8080",
+        "https://metadata.google.internal",
+        "https://metadata.google.internal.",
+        "http://metadata.azure.com",
+        "http://224.0.0.1:8080",
+    ],
+)
+def test_normalize_remote_endpoint_blocks_metadata_and_link_local(blocked_url: str) -> None:
+    with pytest.raises(RemoteRuntimeError) as exc_info:
+        normalize_remote_endpoint(blocked_url)
+    assert exc_info.value.code == "invalid_endpoint"

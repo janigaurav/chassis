@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 import logging
 import threading
 from datetime import UTC, datetime
@@ -24,6 +25,35 @@ logger = logging.getLogger("chassis.runtime.remote_openai")
 
 REMOTE_RUNTIME_TYPE = "remote_openai"
 _MAX_ENDPOINT_LENGTH = 240
+_BLOCKED_METADATA_HOSTS = {
+    "metadata.google.internal",
+    "metadata.goog",
+    "metadata.azure.com",
+    "instance-data",
+}
+
+
+def _validate_remote_host(hostname: str) -> None:
+    """Block cloud metadata, link-local, unspecified, and multicast targets.
+
+    Loopback (127.0.0.1 / ::1) and private LAN hosts remain allowed so users can
+    connect local OpenAI-compatible servers (such as LM Studio, vLLM, or Ollama).
+    """
+    lowered = hostname.strip().lower().rstrip(".")
+    if lowered in _BLOCKED_METADATA_HOSTS:
+        raise RemoteRuntimeError(
+            "Cloud metadata endpoints are not allowed as remote runtimes.",
+            code="invalid_endpoint",
+        )
+    try:
+        ip = ipaddress.ip_address(lowered)
+    except ValueError:
+        return
+    if ip.is_link_local or ip.is_unspecified or ip.is_multicast:
+        raise RemoteRuntimeError(
+            "Link-local, unspecified, and multicast addresses are not allowed as remote runtimes.",
+            code="invalid_endpoint",
+        )
 
 
 class RemoteRuntimeError(ChassisError):
@@ -49,6 +79,7 @@ def normalize_remote_endpoint(raw: str) -> str:
             "Endpoint must be a valid http:// or https:// URL.",
             code="invalid_endpoint",
         )
+    _validate_remote_host(parsed.hostname)
     if parsed.username or parsed.password:
         raise RemoteRuntimeError(
             "Credentials must be supplied via the API key field, not embedded in the URL.",
