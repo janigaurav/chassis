@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import {
   checkRuntimeHealth,
   deleteRuntime,
@@ -10,11 +10,13 @@ import {
   type RegisterRemoteRuntimePayload,
 } from "../services/api";
 import type { ModelItem, RuntimeItem } from "../types/system";
+import type { GeneratedColabNotebook } from "./ColabNotebookSection";
 
 interface RemoteRuntimesSectionProps {
   runtimes: RuntimeItem[];
   models: ModelItem[];
   onRefresh: () => Promise<void>;
+  colabPrefill?: GeneratedColabNotebook | null;
 }
 
 function isInsecureRemoteEndpoint(raw: string | null | undefined): boolean {
@@ -58,6 +60,7 @@ export function RemoteRuntimesSection({
   runtimes,
   models,
   onRefresh,
+  colabPrefill = null,
 }: RemoteRuntimesSectionProps) {
   const remoteRuntimes = runtimes.filter((rt) => rt.type === "remote_openai");
 
@@ -76,6 +79,14 @@ export function RemoteRuntimesSection({
   const busy = busyKey !== null;
   const isEditing = editingRuntimeId !== null;
   const insecureEndpoint = isInsecureRemoteEndpoint(endpoint);
+
+  useEffect(() => {
+    if (!colabPrefill) {
+      return;
+    }
+    setApiKey(colabPrefill.apiKey);
+    setRemoveStoredKey(false);
+  }, [colabPrefill]);
 
   function resetForm() {
     setName("Colab GPU");
@@ -150,7 +161,12 @@ export function RemoteRuntimesSection({
       return;
     }
     const model = models.find((item) => item.id === modelId);
-    const remoteName = (remoteModelNames[rt.id] ?? model?.name ?? "").trim();
+    const remoteName = (
+      remoteModelNames[rt.id] ??
+      colabPrefill?.modelName ??
+      model?.name ??
+      ""
+    ).trim();
     await withBusy(`start-${rt.id}`, async () => {
       await startRuntime(rt.id, {
         model_id: modelId,
@@ -290,6 +306,12 @@ export function RemoteRuntimesSection({
             ? "Changing the endpoint or API key disconnects any active instance on this runtime. Leave the API key blank to keep the stored key, or enter a new key to replace it."
             : "Saving an existing name updates its endpoint. Leave the API key blank when updating to keep the stored key."}
         </p>
+        {colabPrefill && apiKey === colabPrefill.apiKey ? (
+          <p className="text-xs text-[#0f766e]">
+            Generated Colab API key prefilled. Keep it in sync with the key printed by your
+            notebook.
+          </p>
+        ) : null}
         {isEditing ? (
           <label className="flex items-center gap-2 text-xs text-[#424852]">
             <input
@@ -343,7 +365,10 @@ export function RemoteRuntimesSection({
             const selectedModelId = selectedModels[rt.id] ?? models[0]?.id ?? "";
             const selectedModel = models.find((item) => item.id === selectedModelId);
             const remoteModelName =
-              remoteModelNames[rt.id] ?? selectedModel?.name ?? "";
+              remoteModelNames[rt.id] ??
+              colabPrefill?.modelName ??
+              selectedModel?.name ??
+              "";
             const probeReply = probeReplies[rt.id];
             const recentInstances = rt.recent_instances
               .filter((inst) => inst.id !== active?.id)

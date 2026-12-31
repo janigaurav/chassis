@@ -1,0 +1,877 @@
+"""Generate self-contained Google Colab free-GPU worker notebooks."""
+
+from __future__ import annotations
+
+import json
+import pprint
+import re
+import secrets
+from pathlib import Path
+from typing import Any
+from urllib.parse import unquote, urlparse
+
+from app.core.exceptions import ChassisError
+
+_HF_REPO_RE = re.compile(
+    r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,95}/[A-Za-z0-9][A-Za-z0-9_.-]{0,95}$"
+)
+_HF_QUANT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$")
+_MODEL_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$")
+_GGUF_FILENAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,120}\.gguf$", re.IGNORECASE)
+_SLUG_RE = re.compile(r"[^a-z0-9]+")
+
+_MAX_URL_LENGTH = 1000
+_MAX_TOKEN_LENGTH = 512
+_DEFAULT_PORT = 8080
+
+
+class ColabBundleError(ChassisError):
+    """Raised when a Colab notebook bundle request is invalid."""
+
+    def __init__(self, message: str, code: str = "colab_bundle_error") -> None:
+        super().__init__(message, code=code)
+
+
+def _validate_hf_repo(raw: str | None) -> str:
+    cleaned = (raw or "").strip()
+    if not cleaned:
+        raise ColabBundleError(
+            "Hugging Face repository is required (for example 'unsloth/Qwen3-4B-GGUF').",
+            code="colab_invalid_source",
+        )
+    if len(cleaned) > 200 or not _HF_REPO_RE.fullmatch(cleaned):
+        raise ColabBundleError(
+            "Hugging Face repository must look like 'owner/repo' using letters, digits, "
+            "dots, dashes, or underscores.",
+            code="colab_invalid_source",
+        )
+    return cleaned
+
+
+def _validate_hf_quant(raw: str | None) -> str:
+    cleaned = (raw or "").strip()
+    if not cleaned:
+        raise ColabBundleError(
+            "Quantization is required for Hugging Face repositories (for example 'Q4_K_M').",
+            code="colab_invalid_source",
+        )
+    if not _HF_QUANT_RE.fullmatch(cleaned):
+        raise ColabBundleError(
+            "Quantization must use letters, digits, dots, dashes, or underscores "
+            "(for example 'Q4_K_M').",
+            code="colab_invalid_source",
+        )
+    return cleaned
+
+
+def _validate_gguf_url(raw: str | None) -> str:
+    cleaned = (raw or "").strip()
+    if not cleaned:
+        raise ColabBundleError(
+            "Direct GGUF URL is required.",
+            code="colab_invalid_source",
+        )
+    if len(cleaned) > _MAX_URL_LENGTH:
+        raise ColabBundleError(
+            f"GGUF URL must be {_MAX_URL_LENGTH} characters or fewer.",
+            code="colab_invalid_source",
+        )
+    parsed = urlparse(cleaned)
+    if parsed.scheme != "https" or not parsed.hostname:
+        raise ColabBundleError(
+            "GGUF URL must be a valid https:// URL.",
+            code="colab_invalid_source",
+        )
+    if parsed.username or parsed.password:
+        raise ColabBundleError(
+            "GGUF URL must not include embedded credentials; use the optional token field.",
+            code="colab_invalid_source",
+        )
+    if parsed.fragment:
+        raise ColabBundleError(
+            "GGUF URL must not include a URL fragment.",
+            code="colab_invalid_source",
+        )
+    return cleaned
+
+
+def _derive_gguf_filename(raw_filename: str | None, gguf_url: str) -> str:
+    if raw_filename and raw_filename.strip():
+        cleaned = raw_filename.strip()
+        if "/" in cleaned or "\\" in cleaned or not _GGUF_FILENAME_RE.fullmatch(cleaned):
+            raise ColabBundleError(
+                "GGUF filename must be a plain filename ending in .gguf (no folders or path "
+                "separators).",
+                code="colab_invalid_filename",
+            )
+        return cleaned
+
+    url_name = Path(unquote(urlparse(gguf_url).path)).name
+    safe = re.sub(r"[^A-Za-z0-9._-]+", "-", url_name).strip(".-")
+    if not safe:
+        safe = "model.gguf"
+    if not safe.lower().endswith(".gguf"):
+        safe = f"{safe}.gguf"
+    if len(safe) > 128:
+        stem = safe[:-5][:122]
+        safe = f"{stem}.gguf"
+    if not re.match(r"^[A-Za-z0-9]", safe):
+        safe = f"model-{safe}"
+    return safe
+
+
+def _validate_model_name(raw: str | None, fallback: str) -> str:
+    cleaned = (raw or "").strip()
+    if not cleaned:
+        cleaned = fallback
+    if not _MODEL_NAME_RE.fullmatch(cleaned):
+        raise ColabBundleError(
+            "Remote model ID must start with a letter or digit and may contain letters, "
+            "digits, '.', '_', ':', '/', and '-' (max 128 characters).",
+            code="colab_invalid_model_name",
+        )
+    return cleaned
+
+
+def _derive_model_name(
+    *,
+    source_type: str,
+    hf_repo: str | None,
+    hf_quant: str | None,
+    gguf_url: str | None,
+    gguf_filename: str | None,
+) -> str:
+    if source_type == "hf_repo" and hf_repo and hf_quant:
+        candidate = f"{hf_repo.rsplit('/', 1)[-1]}-{hf_quant}"
+    else:
+        name = gguf_filename or Path(unquote(urlparse(gguf_url or "").path)).name
+        if name.lower().endswith(".gguf"):
+            name = name[:-5]
+        candidate = name or "colab-model"
+    safe = re.sub(r"[^A-Za-z0-9._:/-]+", "-", candidate).strip("-._:")
+    if not safe:
+        safe = "colab-model"
+    if not re.match(r"^[A-Za-z0-9]", safe):
+        safe = f"model-{safe}"
+    return safe[:128]
+
+
+def _validate_hf_token(raw: str | None) -> str:
+    if not raw:
+        return ""
+    cleaned = raw.strip()
+    if not cleaned:
+        return ""
+    if len(cleaned) > _MAX_TOKEN_LENGTH or any(ch.isspace() for ch in cleaned):
+        raise ColabBundleError(
+            "Hugging Face token must be a single token without whitespace "
+            f"(max {_MAX_TOKEN_LENGTH} characters).",
+            code="colab_invalid_token",
+        )
+    return cleaned
+
+
+def _slugify(value: str) -> str:
+    slug = _SLUG_RE.sub("-", value.lower()).strip("-")
+    return slug[:60] or "model"
+
+
+def _script_template() -> str:
+    return r'''# Chassis Google Colab free GPU worker (generated by Chassis).
+# This single cell installs llama.cpp, downloads the model, starts llama-server,
+# opens a Cloudflare Quick Tunnel, checks the public endpoint, and keeps serving.
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tarfile
+import time
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+CONFIG = __CONFIG__
+
+WORK_DIR = Path("/content/chassis-colab")
+BIN_DIR = WORK_DIR / "bin"
+MODEL_DIR = WORK_DIR / "models"
+LOG_DIR = WORK_DIR / "logs"
+LLAMA_DIR = WORK_DIR / "llama.cpp"
+for _directory in (BIN_DIR, MODEL_DIR, LOG_DIR):
+    _directory.mkdir(parents=True, exist_ok=True)
+
+
+def log(message):
+    print(f"[chassis-colab] {message}", flush=True)
+
+
+def run_checked(args, **kwargs):
+    log("$ " + " ".join(str(arg) for arg in args))
+    return subprocess.run(args, check=True, **kwargs)
+
+
+def http_json(url, api_key=None, timeout=10):
+    headers = {"Accept": "application/json", "User-Agent": "chassis-colab/1.0"}
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
+    request = urllib.request.Request(url, headers=headers)
+    with urllib.request.urlopen(request, timeout=timeout) as response:
+        return response.status, json.loads(response.read().decode("utf-8"))
+
+
+def check_gpu():
+    try:
+        output = subprocess.check_output(
+            ["nvidia-smi", "--query-gpu=name,memory.total", "--format=csv,noheader"],
+            text=True,
+            timeout=15,
+        ).strip()
+    except Exception as exc:
+        raise RuntimeError(
+            "No NVIDIA GPU detected. In Colab choose Runtime > Change runtime type > "
+            "Hardware accelerator: T4 GPU, reconnect, and run this cell again."
+        ) from exc
+    first_line = output.splitlines()[0] if output else "unknown"
+    log(f"GPU detected: {first_line}")
+
+
+def download_file(url, destination, headers=None):
+    destination = Path(destination)
+    partial = destination.with_suffix(destination.suffix + ".part")
+    request = urllib.request.Request(
+        url,
+        headers={"User-Agent": "chassis-colab/1.0", **(headers or {})},
+    )
+    with urllib.request.urlopen(request, timeout=120) as response, partial.open("wb") as fh:
+        shutil.copyfileobj(response, fh)
+    partial.replace(destination)
+    return destination
+
+
+def extract_tar(archive, destination):
+    with tarfile.open(archive, "r:gz") as tar:
+        try:
+            tar.extractall(destination, filter="data")
+        except TypeError:
+            tar.extractall(destination)
+
+
+def install_llama_server():
+    existing = shutil.which("llama-server")
+    if existing:
+        log(f"Using llama-server from PATH: {existing}")
+        return existing, os.environ.copy()
+
+    # Prefer a prebuilt Linux CUDA 12.x release; fall back to building from source.
+    try:
+        request = urllib.request.Request(
+            "https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=10",
+            headers={
+                "User-Agent": "chassis-colab/1.0",
+                "Accept": "application/vnd.github+json",
+            },
+        )
+        with urllib.request.urlopen(request, timeout=30) as response:
+            releases = json.loads(response.read().decode("utf-8"))
+        for release in releases:
+            assets = {
+                asset["name"]: asset["browser_download_url"]
+                for asset in (release.get("assets") or [])
+            }
+            main_name = next(
+                (
+                    name
+                    for name in assets
+                    if re.match(r"llama-.*-bin-ubuntu-cuda-12\.[0-9]+-x64\.tar\.gz$", name)
+                ),
+                None,
+            )
+            if not main_name:
+                continue
+            cudart_name = next(
+                (
+                    name
+                    for name in assets
+                    if re.match(r"cudart-.*-bin-ubuntu-cuda-12\.[0-9]+-x64\.tar\.gz$", name)
+                ),
+                None,
+            )
+            if LLAMA_DIR.exists():
+                shutil.rmtree(LLAMA_DIR)
+            LLAMA_DIR.mkdir(parents=True, exist_ok=True)
+            log(f"Downloading prebuilt llama.cpp {release.get('tag_name')} ({main_name})")
+            for asset_name in [main_name] + ([cudart_name] if cudart_name else []):
+                archive = download_file(assets[asset_name], WORK_DIR / asset_name)
+                extract_tar(archive, LLAMA_DIR)
+            server = next(LLAMA_DIR.rglob("llama-server"), None)
+            if server is None:
+                raise RuntimeError("llama-server was not found in the downloaded archive")
+            server.chmod(server.stat().st_mode | 0o111)
+            env = os.environ.copy()
+            lib_dirs = sorted({str(path.parent) for path in LLAMA_DIR.rglob("*.so*")})
+            if lib_dirs:
+                existing_path = env.get("LD_LIBRARY_PATH", "")
+                library_path = lib_dirs + ([existing_path] if existing_path else [])
+                env["LD_LIBRARY_PATH"] = ":".join(library_path)
+            log(f"Using prebuilt llama-server: {server}")
+            return str(server), env
+    except Exception as exc:
+        log(f"Prebuilt llama.cpp unavailable ({exc}); building from source...")
+
+    source_dir = WORK_DIR / "llama.cpp-src"
+    if source_dir.exists():
+        shutil.rmtree(source_dir)
+    run_checked(
+        ["git", "clone", "--depth", "1", "https://github.com/ggml-org/llama.cpp", str(source_dir)]
+    )
+    env = os.environ.copy()
+    env["PATH"] = "/usr/local/cuda/bin:" + env.get("PATH", "")
+    if not shutil.which("nvcc", path=env["PATH"]):
+        raise RuntimeError(
+            "A CUDA compiler (nvcc) was not found. Select a GPU runtime with CUDA support."
+        )
+    build_dir = source_dir / "build"
+    run_checked(
+        [
+            "cmake",
+            "-S",
+            str(source_dir),
+            "-B",
+            str(build_dir),
+            "-DGGML_CUDA=ON",
+            "-DCMAKE_BUILD_TYPE=Release",
+        ],
+        env=env,
+    )
+    run_checked(
+        [
+            "cmake",
+            "--build",
+            str(build_dir),
+            "--target",
+            "llama-server",
+            "-j",
+            str(os.cpu_count() or 4),
+        ],
+        env=env,
+    )
+    server = build_dir / "bin" / "llama-server"
+    if not server.exists():
+        server = next(build_dir.rglob("llama-server"))
+    return str(server), env
+
+
+def resolve_hf_model(config):
+    try:
+        from huggingface_hub import HfApi, hf_hub_download
+    except ImportError:
+        run_checked([sys.executable, "-m", "pip", "install", "-q", "huggingface_hub"])
+        from huggingface_hub import HfApi, hf_hub_download
+
+    repo_id = config["hf_repo"]
+    quant = config["hf_quant"]
+    token = config.get("hf_token") or os.environ.get("HF_TOKEN") or None
+    log(f"Resolving GGUF file in {repo_id} for quant '{quant}'...")
+    api = HfApi(token=token)
+    files = api.list_repo_files(repo_id)
+    gguf_files = [
+        name
+        for name in files
+        if name.lower().endswith(".gguf") and "mmproj" not in name.lower()
+    ]
+    matches = [name for name in gguf_files if quant.lower() in name.lower()]
+    if not matches:
+        raise RuntimeError(
+            f"No GGUF file matching quant '{quant}' in {repo_id}. "
+            f"Available GGUF files: {gguf_files[:20]}"
+        )
+    matches.sort(key=lambda name: (name.count("-0000"), len(name), name))
+    filename = matches[0]
+    log(f"Downloading {repo_id}/{filename} (this can take several minutes)...")
+    path = hf_hub_download(
+        repo_id=repo_id,
+        filename=filename,
+        local_dir=str(MODEL_DIR),
+        token=token,
+    )
+    log(f"Model file ready: {path}")
+    return Path(path)
+
+
+def download_gguf(config):
+    url = config["gguf_url"]
+    destination = MODEL_DIR / config["gguf_filename"]
+    if destination.is_file() and destination.stat().st_size > 0:
+        size_gb = destination.stat().st_size / 1e9
+        log(f"Reusing existing model file {destination} ({size_gb:.2f} GB)")
+        return destination
+
+    headers = {}
+    token = config.get("hf_token") or os.environ.get("HF_TOKEN")
+    host = (urllib.parse.urlparse(url).hostname or "").lower()
+    if token and (host == "huggingface.co" or host.endswith(".huggingface.co")):
+        headers["Authorization"] = f"Bearer {token}"
+    log(f"Downloading GGUF model from {url}...")
+    partial = destination.with_suffix(destination.suffix + ".part")
+    request = urllib.request.Request(
+        url,
+        headers={"User-Agent": "chassis-colab/1.0", **headers},
+    )
+    last_report = time.time()
+    downloaded = 0
+    with urllib.request.urlopen(request, timeout=120) as response, partial.open("wb") as fh:
+        total = int(response.headers.get("Content-Length") or 0)
+        while True:
+            chunk = response.read(8 * 1024 * 1024)
+            if not chunk:
+                break
+            fh.write(chunk)
+            downloaded += len(chunk)
+            if time.time() - last_report >= 15:
+                last_report = time.time()
+                if total:
+                    log(
+                        f"Downloaded {downloaded / 1e9:.2f}/{total / 1e9:.2f} GB "
+                        f"({downloaded * 100 // total}%)"
+                    )
+                else:
+                    log(f"Downloaded {downloaded / 1e9:.2f} GB")
+    partial.replace(destination)
+    log(f"Model saved to {destination} ({destination.stat().st_size / 1e9:.2f} GB)")
+    return destination
+
+
+def install_cloudflared():
+    existing = shutil.which("cloudflared")
+    if existing:
+        return existing
+    binary = BIN_DIR / "cloudflared"
+    if not binary.is_file():
+        log("Downloading cloudflared...")
+        download_file(
+            "https://github.com/cloudflare/cloudflared/releases/latest/download/"
+            "cloudflared-linux-amd64",
+            binary,
+        )
+        binary.chmod(0o755)
+    return str(binary)
+
+
+def wait_for_local_server(port, api_key, process, timeout=600):
+    deadline = time.time() + timeout
+    url = f"http://127.0.0.1:{port}/v1/models"
+    while time.time() < deadline:
+        if process.poll() is not None:
+            raise RuntimeError(
+                f"llama-server exited early with code {process.returncode}. "
+                f"See {LOG_DIR / 'llama-server.log'}"
+            )
+        try:
+            status, _ = http_json(url, api_key=api_key, timeout=5)
+            if status == 200:
+                return
+        except Exception:
+            pass
+        time.sleep(2)
+    raise RuntimeError("Timed out waiting for llama-server to become ready.")
+
+
+def start_tunnel(cloudflared, port):
+    log_path = LOG_DIR / "cloudflared.log"
+    if log_path.exists():
+        log_path.unlink()
+    log_file = log_path.open("ab")
+    process = subprocess.Popen(
+        [cloudflared, "tunnel", "--url", f"http://127.0.0.1:{port}", "--no-autoupdate"],
+        stdout=log_file,
+        stderr=subprocess.STDOUT,
+    )
+    url_pattern = re.compile(r"https://[a-z0-9-]+\.trycloudflare\.com")
+    deadline = time.time() + 90
+    while time.time() < deadline:
+        if process.poll() is not None:
+            raise RuntimeError(
+                f"cloudflared exited early with code {process.returncode}. "
+                f"See {log_path}"
+            )
+        text = log_path.read_text(encoding="utf-8", errors="replace") if log_path.exists() else ""
+        match = url_pattern.search(text)
+        if match:
+            return process, match.group(0)
+        time.sleep(1)
+    process.terminate()
+    raise RuntimeError(f"Timed out waiting for a Cloudflare Quick Tunnel URL. See {log_path}")
+
+
+def main():
+    max_session_minutes = int(CONFIG["max_session_minutes"])
+    idle_timeout_minutes = int(CONFIG["idle_timeout_minutes"])
+    port = int(CONFIG["port"])
+    api_key = CONFIG["api_key"]
+    model_name = CONFIG["model_name"]
+
+    check_gpu()
+    server_bin, server_env = install_llama_server()
+    if CONFIG["source_type"] == "hf_repo":
+        model_path = resolve_hf_model(CONFIG)
+    else:
+        model_path = download_gguf(CONFIG)
+    cloudflared = install_cloudflared()
+
+    server_log = LOG_DIR / "llama-server.log"
+    command = [
+        server_bin,
+        "-m",
+        str(model_path),
+        "--host",
+        "0.0.0.0",
+        "--port",
+        str(port),
+        "-c",
+        str(int(CONFIG["ctx_size"])),
+        "-ngl",
+        CONFIG["n_gpu_layers"],
+        "-np",
+        str(int(CONFIG["parallel"])),
+        "-fa",
+        CONFIG["flash_attn"],
+        "-ctk",
+        CONFIG["cache_type_k"],
+        "-ctv",
+        CONFIG["cache_type_v"],
+        "-a",
+        model_name,
+        "--api-key",
+        api_key,
+        "--jinja",
+        "--no-webui",
+    ]
+    log("Starting llama-server...")
+    server_log_fh = server_log.open("ab")
+    server_process = subprocess.Popen(
+        command,
+        stdout=server_log_fh,
+        stderr=subprocess.STDOUT,
+        env=server_env,
+    )
+    tunnel_process = None
+    try:
+        wait_for_local_server(port, api_key, server_process, timeout=600)
+        log("llama-server is ready locally. Starting Cloudflare Quick Tunnel...")
+        tunnel_process, public_url = start_tunnel(cloudflared, port)
+        log("Waiting for the public tunnel to respond...")
+        deadline = time.time() + 120
+        last_error = None
+        while time.time() < deadline:
+            if server_process.poll() is not None:
+                raise RuntimeError("llama-server exited while the tunnel was starting.")
+            if tunnel_process.poll() is not None:
+                raise RuntimeError(
+                    f"cloudflared exited early. See {LOG_DIR / 'cloudflared.log'}"
+                )
+            try:
+                status, _ = http_json(f"{public_url}/v1/models", api_key=api_key, timeout=10)
+                if status == 200:
+                    break
+            except Exception as exc:
+                last_error = exc
+            time.sleep(3)
+        else:
+            raise RuntimeError(f"Tunnel did not become ready: {last_error}")
+
+        print("\n" + "=" * 72, flush=True)
+        print("CHASSIS COLAB WORKER IS READY", flush=True)
+        print(f"CHASSIS_ENDPOINT={public_url}", flush=True)
+        print(f"CHASSIS_API_KEY={api_key}", flush=True)
+        print(f"CHASSIS_MODEL_ID={model_name}", flush=True)
+        print(f"LOCAL_ENDPOINT=http://127.0.0.1:{port}", flush=True)
+        print("=" * 72, flush=True)
+        print(
+            "Paste CHASSIS_ENDPOINT into Chassis > Runtimes > Remote OpenAI Endpoints. "
+            "Keep this cell running while you use the worker.",
+            flush=True,
+        )
+        if max_session_minutes > 0:
+            print(
+                f"Auto-stop after {max_session_minutes} minutes"
+                + (
+                    f"; idle auto-stop after {idle_timeout_minutes} minutes."
+                    if idle_timeout_minutes > 0
+                    else "."
+                ),
+                flush=True,
+            )
+        else:
+            print("Auto-stop timer disabled.", flush=True)
+        print(flush=True)
+
+        started_at = time.time()
+        last_heartbeat = started_at
+        while True:
+            time.sleep(10)
+            if server_process.poll() is not None:
+                raise RuntimeError(
+                    f"llama-server exited with code {server_process.returncode}. "
+                    f"See {server_log}"
+                )
+            if tunnel_process.poll() is not None:
+                raise RuntimeError(
+                    f"cloudflared exited with code {tunnel_process.returncode}. "
+                    f"See {LOG_DIR / 'cloudflared.log'}"
+                )
+            now = time.time()
+            if max_session_minutes > 0 and now - started_at >= max_session_minutes * 60:
+                log(f"Reached the {max_session_minutes}-minute session limit. Shutting down.")
+                break
+            if idle_timeout_minutes > 0:
+                try:
+                    idle_seconds = now - server_log.stat().st_mtime
+                except OSError:
+                    idle_seconds = 0
+                if idle_seconds >= idle_timeout_minutes * 60:
+                    log(
+                        f"No inference activity for {idle_timeout_minutes} minutes. "
+                        "Shutting down to save Colab GPU quota."
+                    )
+                    break
+            if now - last_heartbeat >= 60:
+                last_heartbeat = now
+                elapsed = int(now - started_at)
+                log(
+                    f"Worker alive ({elapsed // 60}m {elapsed % 60}s elapsed): {public_url}"
+                )
+    except KeyboardInterrupt:
+        log("Interrupted by user; shutting down.")
+    finally:
+        for process in (tunnel_process, server_process):
+            if process is not None and process.poll() is None:
+                process.terminate()
+                try:
+                    process.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+        try:
+            server_log_fh.close()
+        except Exception:
+            pass
+        log("Colab worker stopped.")
+
+
+if __name__ == "__main__":
+    main()
+'''
+
+
+def _md_code(value: str) -> str:
+    return "`" + value.replace("`", "'") + "`"
+
+
+def _build_markdown_cells(
+    *,
+    model_name: str,
+    source_summary: str,
+    max_session_minutes: int,
+    idle_timeout_minutes: int,
+) -> tuple[list[str], list[str]]:
+    intro = [
+        "# Chassis — Google Colab Free GPU Worker\n",
+        "\n",
+        f"Generated for remote model ID {_md_code(model_name)}.\n",
+        f"Model source: {_md_code(source_summary)}.\n",
+        "\n",
+        "## How to use\n",
+        "1. In Colab, open **Runtime → Change runtime type** and select a **GPU** "
+        "(T4 is enough for small quantized models).\n",
+        "2. Run the single code cell below. It installs `llama.cpp`, downloads the model, "
+        "starts `llama-server`, opens a free Cloudflare Quick Tunnel, health-checks the "
+        "public endpoint, and prints `CHASSIS_ENDPOINT`, `CHASSIS_API_KEY`, and "
+        "`CHASSIS_MODEL_ID`.\n",
+        "3. Keep the cell running. Paste `CHASSIS_ENDPOINT` into Chassis → Runtimes → "
+        "Remote OpenAI Endpoints. The matching API key is prefilled when you generate this "
+        f"notebook; use remote model ID {_md_code(model_name)} when connecting the model.\n",
+        "\n",
+        "> **Free Colab caveats:** free sessions can disconnect or be reclaimed without "
+        "warning, and GPU availability/hours are not guaranteed. Chassis cannot start or "
+        "stop Colab for you because Colab has no provisioning API. The tunnel is public "
+        "but the API is protected by the generated API key. Traffic between your machine "
+        "and Colab passes through Cloudflare. Stop the cell when you are done.\n",
+        "\n",
+        f"Auto-stop: {max_session_minutes} minute session limit"
+        + (
+            f", {idle_timeout_minutes} minute idle timeout.\n"
+            if idle_timeout_minutes > 0
+            else ", idle timeout disabled.\n"
+        ),
+    ]
+    next_steps = [
+        "## After the Colab cell prints the endpoint\n",
+        "\n",
+        "1. In Chassis → **Runtimes** → **Remote OpenAI Endpoints**, paste the printed "
+        "endpoint URL into **Endpoint URL** (the API key field should already contain the "
+        "generated key).\n",
+        "2. Click **Save remote runtime**, select your registered model, set **Remote model "
+        f"ID** to {_md_code(model_name)}, and click **Connect model**.\n",
+        "3. Use **Check health** and **Quick Completion Check** to verify the tunnel and "
+        "model are reachable.\n",
+        "\n",
+        "### Troubleshooting\n",
+        "- If the cell says no GPU is available, switch the runtime to a GPU and rerun.\n",
+        "- If the tunnel URL does not respond from Chassis, rerun the cell; free Quick "
+        "Tunnel hostnames can take a minute to become reachable.\n",
+        "- If the Colab runtime disconnects, rerun the cell: it reuses the downloaded model "
+        "while `/content` survives, then prints a new endpoint URL to paste into Chassis.\n",
+        "- Keep the API key in sync: if you regenerate the notebook, update the remote "
+        "runtime's stored API key in Chassis.\n",
+    ]
+    return intro, next_steps
+
+
+def _cell(cell_type: str, cell_id: str, lines: list[str]) -> dict[str, Any]:
+    payload: dict[str, Any] = {
+        "cell_type": cell_type,
+        "id": cell_id,
+        "metadata": {},
+        "source": lines,
+    }
+    if cell_type == "code":
+        payload["execution_count"] = None
+        payload["outputs"] = []
+    return payload
+
+
+def build_colab_notebook(
+    *,
+    source_type: str,
+    hf_repo: str | None = None,
+    hf_quant: str | None = None,
+    gguf_url: str | None = None,
+    gguf_filename: str | None = None,
+    hf_token: str | None = None,
+    model_name: str | None = None,
+    ctx_size: int = 8192,
+    parallel: int = 1,
+    max_session_minutes: int = 180,
+    idle_timeout_minutes: int = 60,
+) -> dict[str, Any]:
+    """Build a downloadable .ipynb bundle and its standalone bootstrap script."""
+    if source_type not in ("hf_repo", "gguf_url"):
+        raise ColabBundleError(
+            "Model source must be 'hf_repo' or 'gguf_url'.",
+            code="colab_invalid_source",
+        )
+    if not 512 <= ctx_size <= 131072:
+        raise ColabBundleError(
+            "Context size must be between 512 and 131072.",
+            code="colab_invalid_options",
+        )
+    if not 1 <= parallel <= 8:
+        raise ColabBundleError(
+            "Parallel slots must be between 1 and 8.",
+            code="colab_invalid_options",
+        )
+    if max_session_minutes != 0 and not 15 <= max_session_minutes <= 720:
+        raise ColabBundleError(
+            "Max session minutes must be 0 (disabled) or between 15 and 720.",
+            code="colab_invalid_options",
+        )
+    if not 0 <= idle_timeout_minutes <= 720:
+        raise ColabBundleError(
+            "Idle timeout minutes must be between 0 and 720.",
+            code="colab_invalid_options",
+        )
+
+    if source_type == "hf_repo":
+        repo = _validate_hf_repo(hf_repo)
+        quant = _validate_hf_quant(hf_quant)
+        url = None
+        filename = None
+        source_summary = f"HF repo {repo} ({quant})"
+        fallback_name = _derive_model_name(
+            source_type="hf_repo",
+            hf_repo=repo,
+            hf_quant=quant,
+            gguf_url=None,
+            gguf_filename=None,
+        )
+    else:
+        repo = None
+        quant = None
+        url = _validate_gguf_url(gguf_url)
+        filename = _derive_gguf_filename(gguf_filename, url)
+        source_summary = f"GGUF URL {url}"
+        fallback_name = _derive_model_name(
+            source_type="gguf_url",
+            hf_repo=None,
+            hf_quant=None,
+            gguf_url=url,
+            gguf_filename=filename,
+        )
+
+    resolved_model_name = _validate_model_name(model_name, fallback_name)
+    token = _validate_hf_token(hf_token)
+    api_key = f"colab_{secrets.token_urlsafe(24)}"
+
+    config: dict[str, Any] = {
+        "source_type": source_type,
+        "hf_repo": repo,
+        "hf_quant": quant,
+        "gguf_url": url,
+        "gguf_filename": filename,
+        "hf_token": token,
+        "model_name": resolved_model_name,
+        "api_key": api_key,
+        "ctx_size": ctx_size,
+        "parallel": parallel,
+        "n_gpu_layers": "auto",
+        "flash_attn": "auto",
+        "cache_type_k": "q8_0",
+        "cache_type_v": "q8_0",
+        "max_session_minutes": max_session_minutes,
+        "idle_timeout_minutes": idle_timeout_minutes,
+        "port": _DEFAULT_PORT,
+    }
+    config_literal = pprint.pformat(config, width=96, sort_dicts=False)
+    script = _script_template().replace("__CONFIG__", config_literal)
+
+    intro_lines, next_steps_lines = _build_markdown_cells(
+        model_name=resolved_model_name,
+        source_summary=source_summary,
+        max_session_minutes=max_session_minutes,
+        idle_timeout_minutes=idle_timeout_minutes,
+    )
+    notebook = {
+        "cells": [
+            _cell("markdown", "chassis-intro", intro_lines),
+            _cell("code", "chassis-bootstrap", script.splitlines(keepends=True)),
+            _cell("markdown", "chassis-next-steps", next_steps_lines),
+        ],
+        "metadata": {
+            "colab": {"provenance": [], "toc_visible": True},
+            "kernelspec": {
+                "display_name": "Python 3",
+                "language": "python",
+                "name": "python3",
+            },
+            "language_info": {"name": "python"},
+        },
+        "nbformat": 4,
+        "nbformat_minor": 5,
+    }
+    filename_out = f"chassis-colab-{_slugify(resolved_model_name)}.ipynb"
+    return {
+        "filename": filename_out,
+        "notebook": notebook,
+        "script": script,
+        "api_key": api_key,
+        "model_name": resolved_model_name,
+        "source_type": source_type,
+        "source_summary": source_summary,
+        "local_port": _DEFAULT_PORT,
+        "ctx_size": ctx_size,
+        "parallel": parallel,
+        "max_session_minutes": max_session_minutes,
+        "idle_timeout_minutes": idle_timeout_minutes,
+        "notebook_json": json.dumps(notebook, indent=2),
+    }

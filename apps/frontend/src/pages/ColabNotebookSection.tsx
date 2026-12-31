@@ -1,0 +1,354 @@
+import { useState, type FormEvent } from "react";
+import {
+  generateColabNotebook,
+  type ColabNotebookResponse,
+  type ColabSourceType,
+  type GenerateColabNotebookPayload,
+} from "../services/api";
+
+export interface GeneratedColabNotebook {
+  apiKey: string;
+  modelName: string;
+}
+
+interface ColabNotebookSectionProps {
+  onGenerated: (info: GeneratedColabNotebook) => void;
+}
+
+function downloadNotebookFile(filename: string, contents: string) {
+  const blob = new Blob([contents], { type: "application/x-ipynb+json" });
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = filename;
+  anchor.style.display = "none";
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 0);
+}
+
+export function ColabNotebookSection({ onGenerated }: ColabNotebookSectionProps) {
+  const [sourceType, setSourceType] = useState<ColabSourceType>("hf_repo");
+  const [hfRepo, setHfRepo] = useState("");
+  const [hfQuant, setHfQuant] = useState("Q4_K_M");
+  const [ggufUrl, setGgufUrl] = useState("");
+  const [ggufFilename, setGgufFilename] = useState("");
+  const [hfToken, setHfToken] = useState("");
+  const [modelName, setModelName] = useState("");
+  const [ctxSize, setCtxSize] = useState("8192");
+  const [parallel, setParallel] = useState("1");
+  const [maxSessionMinutes, setMaxSessionMinutes] = useState("180");
+  const [idleTimeoutMinutes, setIdleTimeoutMinutes] = useState("60");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [result, setResult] = useState<ColabNotebookResponse | null>(null);
+
+  async function handleGenerate(event: FormEvent) {
+    event.preventDefault();
+    const trimmedRepo = hfRepo.trim();
+    const trimmedQuant = hfQuant.trim();
+    const trimmedUrl = ggufUrl.trim();
+
+    if (sourceType === "hf_repo" && (!trimmedRepo || !trimmedQuant)) {
+      setError("Hugging Face repository and quantization are required.");
+      return;
+    }
+    if (sourceType === "gguf_url" && !trimmedUrl) {
+      setError("GGUF URL is required.");
+      return;
+    }
+
+    setError(null);
+    setResult(null);
+    setBusy(true);
+    try {
+      const payload: GenerateColabNotebookPayload = {
+        source_type: sourceType,
+        ctx_size: Number.parseInt(ctxSize, 10) || 8192,
+        parallel: Number.parseInt(parallel, 10) || 1,
+        max_session_minutes:
+          maxSessionMinutes.trim() === ""
+            ? 180
+            : Number.parseInt(maxSessionMinutes, 10),
+        idle_timeout_minutes:
+          idleTimeoutMinutes.trim() === ""
+            ? 60
+            : Number.parseInt(idleTimeoutMinutes, 10),
+      };
+      if (sourceType === "hf_repo") {
+        payload.hf_repo = trimmedRepo;
+        payload.hf_quant = trimmedQuant;
+      } else {
+        payload.gguf_url = trimmedUrl;
+        if (ggufFilename.trim()) {
+          payload.gguf_filename = ggufFilename.trim();
+        }
+      }
+      if (hfToken.trim()) {
+        payload.hf_token = hfToken.trim();
+      }
+      if (modelName.trim()) {
+        payload.model_name = modelName.trim();
+      }
+
+      const generated = await generateColabNotebook(payload);
+      downloadNotebookFile(generated.filename, generated.notebook_json);
+      setResult(generated);
+      onGenerated({ apiKey: generated.api_key, modelName: generated.model_name });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to generate Colab notebook.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section className="rounded border border-[#e2dfd7] bg-white p-5 space-y-4">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h2 className="text-sm font-semibold text-[#16181d]">Google Colab Free GPU</h2>
+          <p className="mt-1 text-sm text-[#5a606b]">
+            Generate a one-cell Colab notebook that installs llama.cpp, downloads a GGUF model,
+            starts llama-server with an API key, opens a free Cloudflare Quick Tunnel, and prints
+            the endpoint to paste below. Colab has no provisioning API, so you start the notebook
+            yourself; Chassis prepares the worker bundle and API key.
+          </p>
+        </div>
+        <a
+          href="https://colab.research.google.com/#create=true"
+          target="_blank"
+          rel="noreferrer"
+          className="shrink-0 rounded border border-[#d6d2c9] bg-white px-3 py-1.5 text-xs font-medium text-[#16181d] hover:bg-[#f2f0ea]"
+        >
+          Open Google Colab
+        </a>
+      </div>
+
+      <div className="rounded border border-[#ead9b5] bg-[#fdf7e8] px-3 py-2 text-xs text-[#8a5a12]">
+        Free Colab caveats: sessions can disconnect or be reclaimed without warning, GPU hours
+        and availability are not guaranteed, and traffic between your machine and Colab passes
+        through a public Cloudflare Quick Tunnel protected by the generated API key. Stop the
+        Colab cell when you are done.
+      </div>
+
+      {error ? (
+        <div
+          role="alert"
+          className="rounded border border-[#e7c6c2] bg-[#fdf2f0] px-4 py-3 text-sm text-[#8a2318]"
+        >
+          {error}
+        </div>
+      ) : null}
+
+      {result ? (
+        <div
+          role="status"
+          className="space-y-1 rounded border border-[#b9dfd6] bg-[#eef7f5] px-4 py-2.5 text-sm text-[#0f766e]"
+        >
+          <p>
+            Notebook <span className="font-mono">{result.filename}</span> downloaded for model ID{" "}
+            <span className="font-mono">{result.model_name}</span>.
+          </p>
+          <p className="text-xs">
+            Upload it in Colab, select a GPU runtime, and run the code cell. Then paste the
+            printed <span className="font-mono">CHASSIS_ENDPOINT</span> into Endpoint URL below.
+            The generated API key has been prefilled.
+          </p>
+        </div>
+      ) : null}
+
+      <form onSubmit={handleGenerate} className="space-y-4">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div>
+            <label htmlFor="colab-source-type" className="block text-sm font-medium text-[#2d323b]">
+              Model Source
+            </label>
+            <select
+              id="colab-source-type"
+              value={sourceType}
+              onChange={(e) => {
+                setSourceType(e.target.value as ColabSourceType);
+                setError(null);
+              }}
+              className="mt-1 w-full rounded border border-[#d6d2c9] bg-white px-3 py-2 text-sm text-[#16181d]"
+            >
+              <option value="hf_repo">Hugging Face repo + quant</option>
+              <option value="gguf_url">Direct GGUF URL</option>
+            </select>
+          </div>
+
+          {sourceType === "hf_repo" ? (
+            <div className="grid grid-cols-1 sm:grid-cols-[2fr_1fr] gap-3">
+              <div>
+                <label htmlFor="colab-hf-repo" className="block text-sm font-medium text-[#2d323b]">
+                  Hugging Face Repository
+                </label>
+                <input
+                  id="colab-hf-repo"
+                  type="text"
+                  placeholder="unsloth/Qwen3-4B-GGUF"
+                  value={hfRepo}
+                  onChange={(e) => setHfRepo(e.target.value)}
+                  className="mt-1 w-full rounded border border-[#d6d2c9] bg-white px-3 py-2 font-mono text-sm text-[#16181d]"
+                />
+              </div>
+              <div>
+                <label htmlFor="colab-hf-quant" className="block text-sm font-medium text-[#2d323b]">
+                  Quantization
+                </label>
+                <input
+                  id="colab-hf-quant"
+                  type="text"
+                  placeholder="Q4_K_M"
+                  value={hfQuant}
+                  onChange={(e) => setHfQuant(e.target.value)}
+                  className="mt-1 w-full rounded border border-[#d6d2c9] bg-white px-3 py-2 font-mono text-sm text-[#16181d]"
+                />
+              </div>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-[2fr_1fr] gap-3">
+              <div>
+                <label htmlFor="colab-gguf-url" className="block text-sm font-medium text-[#2d323b]">
+                  GGUF URL
+                </label>
+                <input
+                  id="colab-gguf-url"
+                  type="url"
+                  placeholder="https://huggingface.co/.../model.gguf"
+                  value={ggufUrl}
+                  onChange={(e) => setGgufUrl(e.target.value)}
+                  className="mt-1 w-full rounded border border-[#d6d2c9] bg-white px-3 py-2 font-mono text-sm text-[#16181d]"
+                />
+              </div>
+              <div>
+                <label
+                  htmlFor="colab-gguf-filename"
+                  className="block text-sm font-medium text-[#2d323b]"
+                >
+                  GGUF Filename (optional)
+                </label>
+                <input
+                  id="colab-gguf-filename"
+                  type="text"
+                  placeholder="model.gguf"
+                  value={ggufFilename}
+                  onChange={(e) => setGgufFilename(e.target.value)}
+                  className="mt-1 w-full rounded border border-[#d6d2c9] bg-white px-3 py-2 font-mono text-sm text-[#16181d]"
+                />
+              </div>
+            </div>
+          )}
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div>
+            <label htmlFor="colab-model-name" className="block text-sm font-medium text-[#2d323b]">
+              Remote Model ID (optional)
+            </label>
+            <input
+              id="colab-model-name"
+              type="text"
+              placeholder={
+                sourceType === "hf_repo"
+                  ? "Auto from repo + quant"
+                  : "Auto from GGUF filename"
+              }
+              value={modelName}
+              onChange={(e) => setModelName(e.target.value)}
+              className="mt-1 w-full rounded border border-[#d6d2c9] bg-white px-3 py-2 font-mono text-sm text-[#16181d]"
+            />
+          </div>
+          <div>
+            <label htmlFor="colab-hf-token" className="block text-sm font-medium text-[#2d323b]">
+              Hugging Face Token (optional)
+            </label>
+            <input
+              id="colab-hf-token"
+              type="password"
+              autoComplete="off"
+              placeholder="Only needed for gated repositories"
+              value={hfToken}
+              onChange={(e) => setHfToken(e.target.value)}
+              className="mt-1 w-full rounded border border-[#d6d2c9] bg-white px-3 py-2 font-mono text-sm text-[#16181d]"
+            />
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+          <div>
+            <label htmlFor="colab-ctx" className="block text-sm font-medium text-[#2d323b]">
+              Colab Context Size
+            </label>
+            <input
+              id="colab-ctx"
+              type="number"
+              min={512}
+              max={131072}
+              step={512}
+              value={ctxSize}
+              onChange={(e) => setCtxSize(e.target.value)}
+              className="mt-1 w-full rounded border border-[#d6d2c9] bg-white px-3 py-2 font-mono text-sm text-[#16181d]"
+            />
+          </div>
+          <div>
+            <label htmlFor="colab-parallel" className="block text-sm font-medium text-[#2d323b]">
+              Colab Parallel Slots
+            </label>
+            <input
+              id="colab-parallel"
+              type="number"
+              min={1}
+              max={8}
+              value={parallel}
+              onChange={(e) => setParallel(e.target.value)}
+              className="mt-1 w-full rounded border border-[#d6d2c9] bg-white px-3 py-2 font-mono text-sm text-[#16181d]"
+            />
+          </div>
+          <div>
+            <label htmlFor="colab-max-session" className="block text-sm font-medium text-[#2d323b]">
+              Max Session Minutes
+            </label>
+            <input
+              id="colab-max-session"
+              type="number"
+              min={0}
+              max={720}
+              value={maxSessionMinutes}
+              onChange={(e) => setMaxSessionMinutes(e.target.value)}
+              className="mt-1 w-full rounded border border-[#d6d2c9] bg-white px-3 py-2 font-mono text-sm text-[#16181d]"
+            />
+          </div>
+          <div>
+            <label htmlFor="colab-idle-timeout" className="block text-sm font-medium text-[#2d323b]">
+              Idle Timeout Minutes
+            </label>
+            <input
+              id="colab-idle-timeout"
+              type="number"
+              min={0}
+              max={720}
+              value={idleTimeoutMinutes}
+              onChange={(e) => setIdleTimeoutMinutes(e.target.value)}
+              className="mt-1 w-full rounded border border-[#d6d2c9] bg-white px-3 py-2 font-mono text-sm text-[#16181d]"
+            />
+          </div>
+        </div>
+        <p className="text-xs text-[#5a606b]">
+          Use 0 minutes to disable the session limit or idle timeout. Max session minutes must
+          otherwise be between 15 and 720. The generated notebook embeds the API key and optional
+          Hugging Face token, so treat the downloaded file as a secret.
+        </p>
+
+        <button
+          type="submit"
+          disabled={busy}
+          className="rounded bg-[#0f766e] px-4 py-2 text-sm font-medium text-white hover:bg-[#0d625b] disabled:opacity-60"
+        >
+          {busy ? "Generating..." : "Generate Colab notebook"}
+        </button>
+      </form>
+    </section>
+  );
+}

@@ -131,6 +131,47 @@ export function registerRemoteRuntime(
   });
 }
 
+export type ColabSourceType = "hf_repo" | "gguf_url";
+
+export interface GenerateColabNotebookPayload {
+  source_type: ColabSourceType;
+  hf_repo?: string;
+  hf_quant?: string;
+  gguf_url?: string;
+  gguf_filename?: string;
+  hf_token?: string;
+  model_name?: string;
+  ctx_size?: number;
+  parallel?: number;
+  max_session_minutes?: number;
+  idle_timeout_minutes?: number;
+}
+
+export interface ColabNotebookResponse {
+  filename: string;
+  notebook: Record<string, unknown>;
+  notebook_json: string;
+  script: string;
+  api_key: string;
+  model_name: string;
+  source_type: ColabSourceType;
+  source_summary: string;
+  local_port: number;
+  ctx_size: number;
+  parallel: number;
+  max_session_minutes: number;
+  idle_timeout_minutes: number;
+}
+
+export function generateColabNotebook(
+  payload: GenerateColabNotebookPayload,
+): Promise<ColabNotebookResponse> {
+  return requestJson<ColabNotebookResponse>("/api/v1/runtimes/colab/notebook", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
 export function deleteRuntime(runtimeId: string): Promise<{ deleted: boolean; id: string }> {
   return requestJson<{ deleted: boolean; id: string }>(`/api/v1/runtimes/${runtimeId}`, {
     method: "DELETE",

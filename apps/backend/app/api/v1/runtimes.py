@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.api.deps import get_db, get_runtime_manager
 from app.core.exceptions import ChassisError
+from app.services.colab_service import build_colab_notebook
 from app.services.runtime_service import RuntimeManager, StartRuntimeParams
 
 router = APIRouter(prefix="/runtimes", tags=["runtimes"])
@@ -58,6 +59,20 @@ class RegisterRemoteRuntimeRequest(BaseModel):
 
 class StopRuntimeRequest(BaseModel):
     instance_id: str | None = None
+
+
+class GenerateColabNotebookRequest(BaseModel):
+    source_type: Literal["hf_repo", "gguf_url"]
+    hf_repo: str | None = Field(default=None, max_length=200)
+    hf_quant: str | None = Field(default=None, max_length=32)
+    gguf_url: str | None = Field(default=None, max_length=1000)
+    gguf_filename: str | None = Field(default=None, max_length=128)
+    hf_token: str | None = Field(default=None, max_length=512)
+    model_name: str | None = Field(default=None, max_length=128)
+    ctx_size: int = Field(default=8192, ge=512, le=131072)
+    parallel: int = Field(default=1, ge=1, le=8)
+    max_session_minutes: int = Field(default=180, ge=0, le=720)
+    idle_timeout_minutes: int = Field(default=60, ge=0, le=720)
 
 
 class CompletionProbeRequest(BaseModel):
@@ -126,6 +141,26 @@ def register_remote_runtime(
     except ChassisError as exc:
         raise _translate_runtime_error(exc) from exc
     return {"runtime": runtime}
+
+
+@router.post("/colab/notebook")
+def generate_colab_notebook(payload: GenerateColabNotebookRequest) -> dict[str, Any]:
+    try:
+        return build_colab_notebook(
+            source_type=payload.source_type,
+            hf_repo=payload.hf_repo,
+            hf_quant=payload.hf_quant,
+            gguf_url=payload.gguf_url,
+            gguf_filename=payload.gguf_filename,
+            hf_token=payload.hf_token,
+            model_name=payload.model_name,
+            ctx_size=payload.ctx_size,
+            parallel=payload.parallel,
+            max_session_minutes=payload.max_session_minutes,
+            idle_timeout_minutes=payload.idle_timeout_minutes,
+        )
+    except ChassisError as exc:
+        raise _translate_runtime_error(exc) from exc
 
 
 @router.get("/{runtime_id}")

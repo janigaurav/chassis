@@ -12,10 +12,26 @@ Local LLM orchestrator and OpenAI-compatible gateway for coding agents. It runs 
 - Local GGUF validation and directory import (`/api/v1/models/import`), including multimodal `mmproj` pairing, multi-part shard detection, and `llama.cpp` `models.ini` per-model preset import (`/api/v1/models/import-presets`)
 - `llama.cpp` (`llama-server`) discovery, version and device probing, supervised start/stop/restart, health checks, and runtime logs (`/api/v1/runtimes`)
 - Remote OpenAI-compatible endpoints (`remote_openai`) for Colab, Kaggle, or Hugging Face tunnels: register an endpoint and optional API key (`POST /api/v1/runtimes/remote`), probe `/v1/models`, and let the gateway inject upstream bearer authentication without returning the key to clients
+- Google Colab free-GPU notebook generator (`POST /api/v1/runtimes/colab/notebook`): build a downloadable one-cell `.ipynb` that installs `llama.cpp`, downloads a GGUF model from a Hugging Face repo+quant or direct GGUF URL, starts `llama-server` with an API key, opens a free Cloudflare Quick Tunnel, and prints the endpoint for Chassis
 - Model alias CRUD and readiness-gated activation (`/api/v1/aliases`), SSE streaming and non-streaming `/v1/chat/completions`, payload sanitization, and rotatable local API key auth (`/api/v1/settings/api-key`)
 - Local React, TypeScript, Vite, and Tailwind CSS dashboard (`Overview`, `Models`, `Runtimes`, `API & Integrations`, `Hardware`, `Settings`, `Logs`)
 
 Later phases add Ollama support, model catalog downloads, monitoring metrics, and packaged installers. See [docs/PRD.md](docs/PRD.md) for the full specification and [docs/client-compatibility-notes.md](docs/client-compatibility-notes.md) for early coding-agent payload notes.
+
+## Free Google Colab GPU (MVP)
+
+Chassis can prepare a Google Colab free-GPU worker notebook. Colab has no provisioning API, so Chassis generates the self-contained bundle and you run it manually:
+
+1. In **Runtimes → Google Colab Free GPU**, choose **Hugging Face repo + quant** (for example `unsloth/Qwen3-4B-GGUF` + `Q4_K_M`) or **Direct GGUF URL**, optionally adjust context/session limits, and click **Generate Colab notebook**.
+2. Open [Google Colab](https://colab.research.google.com/), select a GPU runtime (T4 is enough for small quantized models), upload the downloaded `.ipynb`, and run its single code cell.
+3. The cell installs `llama.cpp`, downloads the model, starts `llama-server` with an API key, opens a free Cloudflare Quick Tunnel, health-checks the public endpoint, and prints `CHASSIS_ENDPOINT`, `CHASSIS_API_KEY`, and `CHASSIS_MODEL_ID`.
+4. Paste `CHASSIS_ENDPOINT` into **Remote OpenAI Endpoints** below (the generated API key is prefilled), save the runtime, connect your registered model using the printed remote model ID, and verify with **Check health** / **Quick Completion Check**.
+
+The notebook supports an optional Hugging Face token for gated repositories, configurable context size and parallel slots, a max session auto-stop timer (default 180 minutes), and an idle auto-stop timer (default 60 minutes; `0` disables either timer).
+
+Free Colab caveats: sessions can disconnect or be reclaimed without warning, GPU availability and hours are not guaranteed, and traffic passes through a public Cloudflare Quick Tunnel protected by the generated API key. Chassis does not auto-provision or auto-stop Colab sessions; stop the Colab cell when done.
+
+Direct API: `POST /api/v1/runtimes/colab/notebook`.
 
 ## Prerequisites
 

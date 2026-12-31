@@ -96,9 +96,8 @@ Chassis makes model management and inference configuration accessible through on
 
 ## 2.2 Explicitly Out of Scope for V1
 
-- Cloud GPU orchestration.
-- Kaggle, Colab and Hugging Face worker integrations.
-- Hosted inference services.
+- Automatic cloud GPU provisioning and provider-specific worker orchestration (the opt-in remote runtime and downloadable Google Colab free-GPU notebook bundle are described below).
+- Paid hosted inference services.
 - User accounts and authentication servers.
 - Multi-user remote hosting.
 - Kubernetes.
@@ -570,7 +569,7 @@ Responsibilities:
 
 Hardware detection must not be tightly coupled to the inference gateway.
 
-### Remote OpenAI-Compatible Endpoints (Opt-in)
+### Remote OpenAI-Compatible Endpoints and Google Colab Free GPU (Opt-in)
 
 Chassis remains local-first and does not require a cloud account. As an explicit opt-in, users may register an externally hosted OpenAI-compatible server (for example `llama-server` running on a Colab or Kaggle GPU exposed through a tunnel, or a Hugging Face Inference Endpoint) as a `remote_openai` runtime.
 
@@ -580,7 +579,17 @@ Chassis remains local-first and does not require a cloud account. As an explicit
 - Persisted active remote instances are reattached after a control-plane restart instead of being terminated. The user can still stop (disconnect) the instance from Chassis.
 - Requests routed to a remote endpoint leave the local machine; this behavior applies only to models explicitly routed there.
 
-Full cloud worker provisioning APIs and provider-specific lifecycle management are out of scope for this phase.
+#### Google Colab Free GPU Notebook (MVP)
+
+Google Colab has no API for programmatically creating or starting notebook sessions, so the MVP integration is a self-contained notebook bundle generator rather than an automated runtime adapter:
+
+- `POST /api/v1/runtimes/colab/notebook` generates a downloadable `.ipynb` and matching bootstrap script for a chosen model source: Hugging Face repo + quant (for example `unsloth/Qwen3-4B-GGUF` + `Q4_K_M`) or a direct HTTPS GGUF URL. Optional Hugging Face token supports gated repositories.
+- The single code cell checks for an NVIDIA GPU, installs a prebuilt CUDA `llama.cpp` release (falling back to a source build), downloads the GGUF model, launches `llama-server` on the Colab GPU with an API key and model alias, starts a free Cloudflare Quick Tunnel, verifies `/v1/models` through the public URL, and prints `CHASSIS_ENDPOINT`, `CHASSIS_API_KEY`, and `CHASSIS_MODEL_ID`.
+- The notebook embeds configurable context size, parallel slots, a max session auto-stop timer (default 180 minutes), and an idle auto-stop timer (default 60 minutes; `0` disables either).
+- The dashboard exposes this flow under Runtimes → Google Colab Free GPU, downloads the `.ipynb`, and prefills the generated API key (and suggested remote model ID) in the Remote OpenAI Endpoints registration form. The user uploads/runs the notebook in Colab, then pastes the printed endpoint into Chassis.
+- Free Colab caveats are surfaced in the UI and docs: sessions can be interrupted without warning, GPU time is not guaranteed, traffic leaves the local machine through a public Cloudflare Quick Tunnel protected by the generated API key, and Chassis cannot automatically stop the Colab session.
+
+Full cloud worker provisioning APIs and provider-specific lifecycle management remain out of scope for this phase; the Colab notebook bundle is generated locally and started manually by the user.
 
 ---
 
@@ -1029,6 +1038,7 @@ Base URL:
 | GET | /runtimes | List runtimes |
 | POST | /runtimes/detect | Detect installations |
 | POST | /runtimes/remote | Register or update a remote OpenAI-compatible runtime |
+| POST | /runtimes/colab/notebook | Generate a Google Colab free-GPU notebook bundle |
 | GET | /runtimes/{id} | Runtime details |
 | DELETE | /runtimes/{id} | Delete a remote runtime registration |
 | POST | /runtimes/{id}/start | Start runtime / connect remote instance |

@@ -8,6 +8,7 @@ import {
   testRuntimeCompletion,
 } from "../services/api";
 import type { LlamaPresetItem, ModelItem, ModelRuntimeProfile, RuntimeItem } from "../types/system";
+import { ColabNotebookSection, type GeneratedColabNotebook } from "./ColabNotebookSection";
 import { RemoteRuntimesSection } from "./RemoteRuntimesSection";
 
 interface RuntimesPageProps {
@@ -48,6 +49,7 @@ export function RuntimesPage({
   const [probePrompt, setProbePrompt] = useState("Reply with OK and a 1-line greeting.");
   const [probeReply, setProbeReply] = useState<string | null>(null);
   const [probing, setProbing] = useState(false);
+  const [colabPrefill, setColabPrefill] = useState<GeneratedColabNotebook | null>(null);
 
   function applyProfileToForm(profile: ModelRuntimeProfile | undefined) {
     setDevice(profile?.device ?? "auto");
@@ -615,10 +617,13 @@ export function RuntimesPage({
         </div>
       )}
 
+      <ColabNotebookSection onGenerated={setColabPrefill} />
+
       <RemoteRuntimesSection
         runtimes={runtimes}
         models={models}
         onRefresh={onRefresh}
+        colabPrefill={colabPrefill}
       />
     </div>
   );
