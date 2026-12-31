@@ -86,6 +86,9 @@ def test_generate_colab_notebook_for_hf_repo(test_config: ChassisConfig) -> None
         assert "log_tail" in script
         assert "(last lines)" in script
         assert "llama.cpp source build failed" in script
+        assert "pick_port" in script
+        assert "is busy; using port" in script
+        assert "retrying with default " in script
         assert "Qwen3-4B-GGUF-Q4_K_M" in "".join(notebook["cells"][0]["source"])
         assert "idle timeout disabled" in "".join(notebook["cells"][0]["source"])
 

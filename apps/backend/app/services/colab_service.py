@@ -185,6 +185,7 @@ import os
 import platform
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import tarfile
@@ -659,6 +660,21 @@ def install_cloudflared():
     return str(binary)
 
 
+def pick_port(preferred):
+    candidates = [preferred] + list(range(preferred + 1, preferred + 21))
+    for candidate in candidates:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            try:
+                sock.bind(("0.0.0.0", candidate))
+            except OSError:
+                continue
+            return candidate
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("0.0.0.0", 0))
+        return int(sock.getsockname()[1])
+
+
 def wait_for_local_server(port, api_key, process, timeout=600):
     deadline = time.time() + timeout
     url = f"http://127.0.0.1:{port}/v1/models"
@@ -753,7 +769,7 @@ def start_tunnel(cloudflared, port):
 def main():
     max_session_minutes = int(CONFIG["max_session_minutes"])
     idle_timeout_minutes = int(CONFIG["idle_timeout_minutes"])
-    port = int(CONFIG["port"])
+    configured_port = int(CONFIG["port"])
     api_key = CONFIG["api_key"]
     model_name = CONFIG["model_name"]
 
@@ -764,46 +780,72 @@ def main():
     else:
         model_path = download_gguf(CONFIG)
     cloudflared = install_cloudflared()
+    port = pick_port(configured_port)
+    if port != configured_port:
+        log(f"Port {configured_port} is busy; using port {port} instead.")
 
     server_log = LOG_DIR / "llama-server.log"
-    command = [
-        server_bin,
-        "-m",
-        str(model_path),
-        "--host",
-        "0.0.0.0",
-        "--port",
-        str(port),
-        "-c",
-        str(int(CONFIG["ctx_size"])),
-        "-ngl",
-        CONFIG["n_gpu_layers"],
-        "-np",
-        str(int(CONFIG["parallel"])),
+
+    def server_command(extra_flags):
+        return [
+            server_bin,
+            "-m",
+            str(model_path),
+            "--host",
+            "0.0.0.0",
+            "--port",
+            str(port),
+            "-c",
+            str(int(CONFIG["ctx_size"])),
+            "-ngl",
+            CONFIG["n_gpu_layers"],
+            "-np",
+            str(int(CONFIG["parallel"])),
+            "-a",
+            model_name,
+            "--api-key",
+            api_key,
+            "--jinja",
+            "--no-webui",
+            *extra_flags,
+        ]
+
+    tuned_flags = [
         "-fa",
         CONFIG["flash_attn"],
         "-ctk",
         CONFIG["cache_type_k"],
         "-ctv",
         CONFIG["cache_type_v"],
-        "-a",
-        model_name,
-        "--api-key",
-        api_key,
-        "--jinja",
-        "--no-webui",
     ]
     log("Starting llama-server...")
     server_log_fh = server_log.open("ab")
-    server_process = subprocess.Popen(
-        command,
-        stdout=server_log_fh,
-        stderr=subprocess.STDOUT,
-        env=server_env,
-    )
+    server_process = None
     tunnel_process = None
     try:
-        wait_for_local_server(port, api_key, server_process, timeout=600)
+        for attempt, extra_flags in enumerate([tuned_flags, []]):
+            server_process = subprocess.Popen(
+                server_command(extra_flags),
+                stdout=server_log_fh,
+                stderr=subprocess.STDOUT,
+                env=server_env,
+            )
+            try:
+                wait_for_local_server(port, api_key, server_process, timeout=600)
+                break
+            except RuntimeError:
+                exited = server_process.poll() is not None
+                if attempt == 0 and exited:
+                    tail = log_tail(server_log)
+                    log(
+                        "llama-server exited with the tuned flags; retrying with default "
+                        "KV cache and flash-attention settings..."
+                    )
+                    if tail:
+                        log("Last llama-server log lines:\n" + tail)
+                    server_process = None
+                    continue
+                raise
         warm_tps = warmup_and_benchmark(port, api_key, model_name)
         log("llama-server is ready locally. Starting Cloudflare Quick Tunnel...")
         tunnel_process, public_url = start_tunnel(cloudflared, port)
