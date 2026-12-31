@@ -1,4 +1,7 @@
 import type {
+  AliasItem,
+  ApiKeyInfo,
+  GatewayRequestItem,
   LogsResponse,
   ModelItem,
   RuntimeInstanceItem,
@@ -144,4 +147,45 @@ export function testRuntimeCompletion(
       body: JSON.stringify({ prompt, max_tokens: maxTokens }),
     },
   );
+}
+
+export function fetchAliases(): Promise<{ aliases: AliasItem[] }> {
+  return requestJson<{ aliases: AliasItem[] }>("/api/v1/aliases");
+}
+
+export function createAlias(payload: {
+  alias: string;
+  model_id: string;
+  priority?: number;
+}): Promise<{ alias: AliasItem }> {
+  return requestJson<{ alias: AliasItem }>("/api/v1/aliases", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function deleteAlias(aliasId: string): Promise<{ deleted: boolean; id: string }> {
+  return requestJson<{ deleted: boolean; id: string }>(`/api/v1/aliases/${aliasId}`, {
+    method: "DELETE",
+  });
+}
+
+export function activateAlias(aliasId: string): Promise<{ alias: AliasItem }> {
+  return requestJson<{ alias: AliasItem }>(`/api/v1/aliases/${aliasId}/activate`, {
+    method: "POST",
+  });
+}
+
+export function fetchApiKeyInfo(reveal = false): Promise<ApiKeyInfo> {
+  return requestJson<ApiKeyInfo>(`/api/v1/settings/api-key?reveal=${reveal ? "true" : "false"}`);
+}
+
+export function rotateApiKey(): Promise<ApiKeyInfo> {
+  return requestJson<ApiKeyInfo>("/api/v1/settings/api-key/rotate", {
+    method: "POST",
+  });
+}
+
+export function fetchRecentRequests(limit = 15): Promise<{ requests: GatewayRequestItem[] }> {
+  return requestJson<{ requests: GatewayRequestItem[] }>(`/api/v1/system/requests?limit=${limit}`);
 }

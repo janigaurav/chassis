@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from app.core.config import ChassisConfig
 
 if TYPE_CHECKING:
+    from app.gateway.base import GatewayMetricsBuffer
     from app.services.runtime_service import RuntimeManager
 
 
@@ -24,6 +25,10 @@ def get_started_at(request: Request) -> float:
 
 def get_runtime_manager(request: Request) -> RuntimeManager:
     return request.app.state.runtime_manager
+
+
+def get_gateway_metrics(request: Request) -> GatewayMetricsBuffer:
+    return request.app.state.gateway_metrics
 
 
 def get_db(request: Request) -> Generator[Session, None, None]:

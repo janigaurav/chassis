@@ -13,7 +13,7 @@ const NAV_ITEMS: { id: NavSection; label: string; phase?: string }[] = [
   { id: "overview", label: "Overview" },
   { id: "models", label: "Models" },
   { id: "runtimes", label: "Runtimes" },
-  { id: "integrations", label: "API & Integrations", phase: "Phase 2" },
+  { id: "integrations", label: "API & Integrations" },
   { id: "hardware", label: "Hardware" },
   { id: "monitoring", label: "Monitoring", phase: "Phase 5" },
   { id: "settings", label: "Settings" },

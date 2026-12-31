@@ -4,11 +4,12 @@ from __future__ import annotations
 
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Request
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_config, get_db, get_started_at
+from app.api.deps import get_config, get_db, get_gateway_metrics, get_started_at
 from app.core.config import ChassisConfig
+from app.gateway.base import GatewayMetricsBuffer
 from app.services.system_service import get_system_health, get_system_info, read_control_plane_logs
 
 router = APIRouter(prefix="/system", tags=["system"])
@@ -16,11 +17,26 @@ router = APIRouter(prefix="/system", tags=["system"])
 
 @router.get("/health")
 def read_system_health(
+    request: Request,
     config: Annotated[ChassisConfig, Depends(get_config)],
     db: Annotated[Session, Depends(get_db)],
     started_at: Annotated[float, Depends(get_started_at)],
 ) -> dict[str, Any]:
-    return get_system_health(config=config, db=db, started_at=started_at)
+    gateway_active = bool(getattr(request.app.state, "gateway_active", False))
+    return get_system_health(
+        config=config,
+        db=db,
+        started_at=started_at,
+        gateway_active=gateway_active,
+    )
+
+
+@router.get("/requests")
+def read_recent_requests(
+    metrics: Annotated[GatewayMetricsBuffer, Depends(get_gateway_metrics)],
+    limit: int = Query(default=20, ge=1, le=100),
+) -> dict[str, Any]:
+    return {"requests": metrics.recent(limit=limit)}
 
 
 @router.get("/info")

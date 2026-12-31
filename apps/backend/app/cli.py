@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import asyncio
 import sys
 import urllib.error
 import urllib.request
@@ -12,7 +13,7 @@ from pathlib import Path
 import uvicorn
 
 from app import __version__
-from app.core.config import load_config
+from app.core.config import ChassisConfig, load_config
 from app.core.exceptions import ChassisError, ConfigurationError
 from app.core.lifecycle import (
     ensure_port_available,
@@ -22,6 +23,7 @@ from app.core.lifecycle import (
     stop_pid,
     write_pid_file,
 )
+from app.gateway.app import create_gateway_app
 from app.main import create_app
 
 
@@ -47,6 +49,50 @@ def _build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+async def _serve_dual_servers(config: ChassisConfig) -> None:
+    control_app = create_app(config)
+    control_app.state.gateway_active = True
+    gateway_app = create_gateway_app(config, shared_app=control_app)
+
+    control_server = uvicorn.Server(
+        uvicorn.Config(
+            control_app,
+            host=config.app.host,
+            port=config.app.port,
+            log_level=config.app.log_level.lower(),
+        )
+    )
+    gateway_server = uvicorn.Server(
+        uvicorn.Config(
+            gateway_app,
+            host=config.gateway.host,
+            port=config.gateway.port,
+            log_level=config.app.log_level.lower(),
+        )
+    )
+
+    control_task = asyncio.create_task(control_server.serve())
+    gateway_task = asyncio.create_task(gateway_server.serve())
+    try:
+        done, pending = await asyncio.wait(
+            {control_task, gateway_task},
+            return_when=asyncio.FIRST_COMPLETED,
+        )
+        control_server.should_exit = True
+        gateway_server.should_exit = True
+        for task in pending:
+            await task
+        for task in done:
+            exc = task.exception()
+            if exc is not None:
+                raise exc
+    except BaseException:
+        control_server.should_exit = True
+        gateway_server.should_exit = True
+        await asyncio.gather(control_task, gateway_task, return_exceptions=True)
+        raise
+
+
 def _cmd_start(args: argparse.Namespace) -> int:
     config = load_config(config_path=args.config)
     if args.host:
@@ -62,22 +108,19 @@ def _cmd_start(args: argparse.Namespace) -> int:
     config.ensure_directories()
     ensure_single_instance(config.pid_file)
     ensure_port_available(config.app.host, config.app.port)
+    ensure_port_available(config.gateway.host, config.gateway.port)
 
     write_pid_file(config.pid_file)
     dashboard_url = f"http://{config.app.host}:{config.app.port}"
+    gateway_url = f"http://{config.gateway.host}:{config.gateway.port}/v1"
 
     if args.open:
         webbrowser.open(dashboard_url)
 
     print(f"Chassis control plane listening on {dashboard_url}")
+    print(f"Chassis OpenAI gateway listening on {gateway_url}")
     try:
-        app = create_app(config)
-        uvicorn.run(
-            app,
-            host=config.app.host,
-            port=config.app.port,
-            log_level=config.app.log_level.lower(),
-        )
+        asyncio.run(_serve_dual_servers(config))
     finally:
         remove_pid_file(config.pid_file)
     return 0
@@ -100,7 +143,10 @@ def _cmd_status(args: argparse.Namespace) -> int:
     try:
         with urllib.request.urlopen(url, timeout=2.0) as response:
             body = response.read().decode("utf-8")
-        print(f"Chassis is running (PID {pid or 'unknown'}) at http://{config.app.host}:{config.app.port}")
+        print(
+            f"Chassis is running (PID {pid or 'unknown'}) at "
+            f"http://{config.app.host}:{config.app.port}"
+        )
         print(body)
         return 0
     except (urllib.error.URLError, TimeoutError):

@@ -128,6 +128,40 @@ export interface LogsResponse {
   lines: string[];
 }
 
+export interface AliasItem {
+  id: string;
+  alias: string;
+  model_id: string;
+  model_name: string | null;
+  runtime_instance_id: string | null;
+  runtime_type: string | null;
+  runtime_status: string;
+  endpoint: string | null;
+  ready: boolean;
+  enabled: boolean;
+  priority: number;
+  created_at: string;
+}
+
+export interface ApiKeyInfo {
+  configured: boolean;
+  prefix: string;
+  api_key?: string | null;
+  api_key_required: boolean;
+  gateway_url: string;
+}
+
+export interface GatewayRequestItem {
+  request_id: string;
+  timestamp: string;
+  alias: string;
+  backend_type: string;
+  status_code: number;
+  duration_ms: number;
+  stream: boolean;
+  error_code: string | null;
+}
+
 export interface SettingsResponse {
   config: {
     app: {

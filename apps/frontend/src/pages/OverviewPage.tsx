@@ -1,15 +1,23 @@
-import type { RuntimeItem, SystemHealth, SystemInfo } from "../types/system";
+import type { GatewayRequestItem, RuntimeItem, SystemHealth, SystemInfo } from "../types/system";
 import { formatBytes } from "../utils/format";
 
 interface OverviewPageProps {
   health: SystemHealth | null;
   info: SystemInfo | null;
   runtimes: RuntimeItem[];
+  recentRequests: GatewayRequestItem[];
   error: string | null;
   onRefresh: () => void;
 }
 
-export function OverviewPage({ health, info, runtimes, error, onRefresh }: OverviewPageProps) {
+export function OverviewPage({
+  health,
+  info,
+  runtimes,
+  recentRequests,
+  error,
+  onRefresh,
+}: OverviewPageProps) {
   const llama = runtimes.find((rt) => rt.type === "llama.cpp") ?? null;
   const active = llama?.active_instance ?? null;
 
@@ -19,7 +27,7 @@ export function OverviewPage({ health, info, runtimes, error, onRefresh }: Overv
         <div>
           <h1 className="text-xl font-semibold tracking-tight text-[#16181d]">System Overview</h1>
           <p className="mt-1 text-sm text-[#5a606b]">
-            Local-first control plane status, active inference runtime, and host resources.
+            Local-first control plane, OpenAI gateway status, active runtime, and host resources.
           </p>
         </div>
         <button
@@ -71,7 +79,9 @@ export function OverviewPage({ health, info, runtimes, error, onRefresh }: Overv
           <p className="text-xs font-medium uppercase tracking-wider text-[#666d78]">
             Inference Gateway
           </p>
-          <p className="mt-2 text-lg font-semibold text-[#16181d]">Planned (Phase 2)</p>
+          <p className="mt-2 text-lg font-semibold text-[#16181d]">
+            {health?.gateway.status === "online" ? "Online" : health?.gateway.status ?? "Checking..."}
+          </p>
           <p className="mt-1 font-mono text-xs text-[#5a606b]">
             {health ? `http://${health.gateway.host}:${health.gateway.port}/v1` : "127.0.0.1:4000/v1"}
           </p>
@@ -126,25 +136,26 @@ export function OverviewPage({ health, info, runtimes, error, onRefresh }: Overv
         </article>
 
         <article className="rounded border border-[#e2dfd7] bg-white p-5">
-          <h2 className="text-sm font-semibold text-[#16181d]">Roadmap Status</h2>
-          <p className="mt-2 text-sm text-[#5a606b]">
-            SQLite persistence, local GGUF import, and supervised llama.cpp runtime management are
-            active. Next milestones add unified API routing and Ollama support:
-          </p>
-          <ul className="mt-4 space-y-2 text-sm text-[#2d323b]">
-            <li className="flex items-center justify-between border-b border-[#f0ede6] pb-1.5">
-              <span>Phase 1: llama.cpp adapter & GGUF import</span>
-              <span className="font-mono text-xs text-[#0f766e]">Active</span>
-            </li>
-            <li className="flex items-center justify-between border-b border-[#f0ede6] pb-1.5">
-              <span>Phase 2: OpenAI-compatible gateway (:4000/v1)</span>
-              <span className="font-mono text-xs text-[#666d78]">Next</span>
-            </li>
-            <li className="flex items-center justify-between">
-              <span>Phase 3: Ollama adapter & multi-runtime aliases</span>
-              <span className="font-mono text-xs text-[#666d78]">Planned</span>
-            </li>
-          </ul>
+          <h2 className="text-sm font-semibold text-[#16181d]">Recent Gateway Requests</h2>
+          {recentRequests.length === 0 ? (
+            <p className="mt-3 text-sm text-[#5a606b]">
+              No requests routed through 127.0.0.1:4000/v1 yet. Create an alias in API &
+              Integrations to connect a coding agent.
+            </p>
+          ) : (
+            <div className="mt-3 divide-y divide-[#f0ede6] text-xs">
+              {recentRequests.slice(0, 6).map((req) => (
+                <div key={req.request_id} className="py-2 flex items-center justify-between gap-3">
+                  <span className="font-mono text-[#16181d]">
+                    {req.alias || "(missing)"} {req.stream ? "[SSE]" : ""}
+                  </span>
+                  <span className="font-mono text-[#5a606b]">
+                    HTTP {req.status_code} | {req.duration_ms} ms
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
         </article>
       </section>
     </div>

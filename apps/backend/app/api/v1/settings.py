@@ -1,15 +1,20 @@
-"""Configuration and persisted settings endpoints."""
+"""Configuration, persisted settings, and local API key endpoints."""
 
 from __future__ import annotations
 
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_config, get_db
 from app.core.config import ChassisConfig
+from app.core.security import (
+    get_api_key_metadata,
+    reveal_local_api_key,
+    rotate_local_api_key,
+)
 from app.services.system_service import get_persisted_settings, upsert_persisted_settings
 
 router = APIRouter(prefix="/settings", tags=["settings"])
@@ -67,3 +72,35 @@ def update_settings(
         )
     persisted = upsert_persisted_settings(db, payload.settings)
     return {"persisted": persisted}
+
+
+@router.get("/api-key")
+def read_api_key(
+    config: Annotated[ChassisConfig, Depends(get_config)],
+    db: Annotated[Session, Depends(get_db)],
+    reveal: bool = Query(default=False),
+) -> dict[str, Any]:
+    meta = get_api_key_metadata(db)
+    result: dict[str, Any] = {
+        "configured": meta["configured"],
+        "prefix": meta["prefix"],
+        "api_key_required": config.gateway.api_key_required,
+        "gateway_url": f"http://{config.gateway.host}:{config.gateway.port}/v1",
+    }
+    if reveal:
+        result["api_key"] = reveal_local_api_key(db, config)
+    return result
+
+
+@router.post("/api-key/rotate")
+def rotate_api_key_endpoint(
+    config: Annotated[ChassisConfig, Depends(get_config)],
+    db: Annotated[Session, Depends(get_db)],
+) -> dict[str, Any]:
+    rotated = rotate_local_api_key(db, config)
+    return {
+        "api_key": rotated["api_key"],
+        "prefix": rotated["prefix"],
+        "api_key_required": config.gateway.api_key_required,
+        "gateway_url": f"http://{config.gateway.host}:{config.gateway.port}/v1",
+    }

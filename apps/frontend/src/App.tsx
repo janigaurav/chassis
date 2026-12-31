@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Layout } from "./components/Layout";
 import { HardwarePage } from "./pages/HardwarePage";
+import { IntegrationsPage } from "./pages/IntegrationsPage";
 import { LogsPage } from "./pages/LogsPage";
 import { ModelsPage } from "./pages/ModelsPage";
 import { OverviewPage } from "./pages/OverviewPage";
@@ -8,13 +9,19 @@ import { PlaceholderPage } from "./pages/PlaceholderPage";
 import { RuntimesPage } from "./pages/RuntimesPage";
 import { SettingsPage } from "./pages/SettingsPage";
 import {
+  fetchAliases,
+  fetchApiKeyInfo,
   fetchModels,
+  fetchRecentRequests,
   fetchRuntimes,
   fetchSettings,
   fetchSystemHealth,
   fetchSystemInfo,
 } from "./services/api";
 import type {
+  AliasItem,
+  ApiKeyInfo,
+  GatewayRequestItem,
   ModelItem,
   RuntimeItem,
   SettingsResponse,
@@ -30,23 +37,41 @@ export function App() {
   const [settingsData, setSettingsData] = useState<SettingsResponse | null>(null);
   const [models, setModels] = useState<ModelItem[]>([]);
   const [runtimes, setRuntimes] = useState<RuntimeItem[]>([]);
+  const [aliases, setAliases] = useState<AliasItem[]>([]);
+  const [apiKeyInfo, setApiKeyInfo] = useState<ApiKeyInfo | null>(null);
+  const [recentRequests, setRecentRequests] = useState<GatewayRequestItem[]>([]);
   const [preselectedModelId, setPreselectedModelId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const loadData = useCallback(async () => {
     try {
-      const [healthRes, infoRes, settingsRes, modelsRes, runtimesRes] = await Promise.all([
+      const [
+        healthRes,
+        infoRes,
+        settingsRes,
+        modelsRes,
+        runtimesRes,
+        aliasesRes,
+        keyRes,
+        reqsRes,
+      ] = await Promise.all([
         fetchSystemHealth(),
         fetchSystemInfo(),
         fetchSettings(),
         fetchModels(),
         fetchRuntimes(),
+        fetchAliases(),
+        fetchApiKeyInfo(false),
+        fetchRecentRequests(15),
       ]);
       setHealth(healthRes);
       setInfo(infoRes);
       setSettingsData(settingsRes);
       setModels(modelsRes.models);
       setRuntimes(runtimesRes.runtimes);
+      setAliases(aliasesRes.aliases);
+      setApiKeyInfo(keyRes);
+      setRecentRequests(reqsRes.requests);
       setError(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to connect to Chassis backend.");
@@ -77,6 +102,7 @@ export function App() {
           health={health}
           info={info}
           runtimes={runtimes}
+          recentRequests={recentRequests}
           error={error}
           onRefresh={() => void loadData()}
         />
@@ -101,6 +127,16 @@ export function App() {
         />
       ) : null}
 
+      {activeSection === "integrations" ? (
+        <IntegrationsPage
+          aliases={aliases}
+          models={models}
+          apiKeyInfo={apiKeyInfo}
+          onRefresh={() => void loadData()}
+          onApiKeyUpdated={(next) => setApiKeyInfo(next)}
+        />
+      ) : null}
+
       {activeSection === "hardware" ? <HardwarePage info={info} /> : null}
 
       {activeSection === "settings" ? (
@@ -108,19 +144,6 @@ export function App() {
       ) : null}
 
       {activeSection === "logs" ? <LogsPage runtimes={runtimes} /> : null}
-
-      {activeSection === "integrations" ? (
-        <PlaceholderPage
-          title="API & Integrations"
-          phase="Phase 2"
-          description="Unified OpenAI-compatible local gateway and copyable coding-agent setup guides."
-          deliverables={[
-            "Serve OpenAI-compatible /v1/models and /v1/chat/completions on 127.0.0.1:4000",
-            "Generate and rotate local API keys without exposing secrets in logs",
-            "Tested configuration templates for OpenCode, Aider, Continue, Cline, and Roo Code",
-          ]}
-        />
-      ) : null}
 
       {activeSection === "monitoring" ? (
         <PlaceholderPage

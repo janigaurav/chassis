@@ -17,6 +17,8 @@ from app.api.deps import get_db
 from app.api.v1.router import api_v1_router
 from app.core.config import ChassisConfig, load_config
 from app.core.logging import close_logging, configure_logging
+from app.core.security import ensure_local_api_key
+from app.gateway.base import GatewayMetricsBuffer
 from app.models.database import create_db_engine, create_session_factory, run_migrations
 from app.services.runtime_service import RuntimeManager
 from app.services.system_service import check_database_health
@@ -37,7 +39,9 @@ def create_app(config: ChassisConfig | None = None) -> FastAPI:
         engine = create_db_engine(resolved_config.database_path)
         session_factory = create_session_factory(engine)
         runtime_manager = RuntimeManager(resolved_config)
+        gateway_metrics = GatewayMetricsBuffer()
         with session_factory() as db:
+            ensure_local_api_key(db, resolved_config)
             runtime_manager.reconcile_orphaned_db_instances(db)
             runtime_manager.detect_runtimes(db)
 
@@ -45,6 +49,8 @@ def create_app(config: ChassisConfig | None = None) -> FastAPI:
         app.state.engine = engine
         app.state.session_factory = session_factory
         app.state.runtime_manager = runtime_manager
+        app.state.gateway_metrics = gateway_metrics
+        app.state.gateway_active = getattr(app.state, "gateway_active", False)
         app.state.started_at = time.monotonic()
 
         logger.info(

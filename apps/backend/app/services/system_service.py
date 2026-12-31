@@ -27,7 +27,12 @@ def check_database_health(db: Session) -> tuple[bool, str | None]:
         return False, str(exc)
 
 
-def get_system_health(config: ChassisConfig, db: Session, started_at: float) -> dict[str, Any]:
+def get_system_health(
+    config: ChassisConfig,
+    db: Session,
+    started_at: float,
+    gateway_active: bool = False,
+) -> dict[str, Any]:
     """Build detailed health payload for /api/v1/system/health."""
     db_ok, db_error = check_database_health(db)
     uptime = max(0.0, time.monotonic() - started_at)
@@ -47,7 +52,7 @@ def get_system_health(config: ChassisConfig, db: Session, started_at: float) -> 
         "gateway": {
             "host": config.gateway.host,
             "port": config.gateway.port,
-            "status": "planned_phase_2",
+            "status": "online" if gateway_active else "standalone",
         },
         "privacy": {
             "external_access": config.security.external_access,
@@ -95,7 +100,11 @@ def read_control_plane_logs(logs_dir: Path, lines: int = 100) -> dict[str, Any]:
 def get_persisted_settings(db: Session) -> dict[str, Any]:
     """Load persisted user setting overrides from SQLite."""
     rows = db.execute(select(Setting).order_by(Setting.key)).scalars().all()
-    return {row.key: row.value_json for row in rows}
+    return {
+        row.key: row.value_json
+        for row in rows
+        if not row.key.startswith("security.api_key_")
+    }
 
 
 def upsert_persisted_settings(db: Session, updates: dict[str, Any]) -> dict[str, Any]:

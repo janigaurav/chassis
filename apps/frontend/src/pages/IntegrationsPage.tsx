@@ -1,0 +1,403 @@
+import { useState, type FormEvent } from "react";
+import {
+  activateAlias,
+  createAlias,
+  deleteAlias,
+  fetchApiKeyInfo,
+  rotateApiKey,
+} from "../services/api";
+import type { AliasItem, ApiKeyInfo, ModelItem } from "../types/system";
+
+interface IntegrationsPageProps {
+  aliases: AliasItem[];
+  models: ModelItem[];
+  apiKeyInfo: ApiKeyInfo | null;
+  onRefresh: () => void;
+  onApiKeyUpdated: (next: ApiKeyInfo) => void;
+}
+
+type ClientGuide = "opencode" | "aider" | "continue" | "cline" | "curl" | "claude";
+
+export function IntegrationsPage({
+  aliases,
+  models,
+  apiKeyInfo,
+  onRefresh,
+  onApiKeyUpdated,
+}: IntegrationsPageProps) {
+  const [aliasName, setAliasName] = useState("coding-fast");
+  const [selectedModelId, setSelectedModelId] = useState(models[0]?.id ?? "");
+  const [busy, setBusy] = useState(false);
+  const [revealedKey, setRevealedKey] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [guide, setGuide] = useState<ClientGuide>("opencode");
+
+  const gatewayUrl = apiKeyInfo?.gateway_url ?? "http://127.0.0.1:4000/v1";
+  const displayKey = revealedKey ?? "<YOUR_LOCAL_API_KEY>";
+  const primaryAlias = aliases[0]?.alias ?? "coding-fast";
+
+  async function handleCreateAlias(event: FormEvent) {
+    event.preventDefault();
+    const targetModel = selectedModelId || models[0]?.id || "";
+    if (!aliasName.trim() || !targetModel) {
+      setError("Enter an alias name and select a registered model.");
+      return;
+    }
+    setError(null);
+    setNotice(null);
+    setBusy(true);
+    try {
+      await createAlias({ alias: aliasName.trim(), model_id: targetModel });
+      setNotice(`Alias '${aliasName.trim()}' created.`);
+      onRefresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to create alias.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleActivate(aliasId: string) {
+    setError(null);
+    setNotice(null);
+    setBusy(true);
+    try {
+      const res = await activateAlias(aliasId);
+      setNotice(`Alias '${res.alias.alias}' is ready on ${res.alias.endpoint ?? "backend"}.`);
+      onRefresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to activate alias.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleDelete(aliasId: string) {
+    setError(null);
+    setNotice(null);
+    try {
+      await deleteAlias(aliasId);
+      onRefresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to delete alias.");
+    }
+  }
+
+  async function handleRevealKey() {
+    setError(null);
+    try {
+      const info = await fetchApiKeyInfo(true);
+      setRevealedKey(info.api_key ?? null);
+      onApiKeyUpdated(info);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not reveal API key.");
+    }
+  }
+
+  async function handleRotateKey() {
+    setError(null);
+    setNotice(null);
+    try {
+      const info = await rotateApiKey();
+      setRevealedKey(info.api_key ?? null);
+      onApiKeyUpdated(info);
+      setNotice("Generated a new local API key.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not rotate API key.");
+    }
+  }
+
+  async function copyText(text: string, label: string) {
+    try {
+      await navigator.clipboard.writeText(text);
+      setNotice(`Copied ${label}.`);
+    } catch {
+      setError("Clipboard copy failed in this browser context.");
+    }
+  }
+
+  function renderGuideSnippet(): string {
+    switch (guide) {
+      case "opencode":
+        return JSON.stringify(
+          {
+            $schema: "https://opencode.ai/config.json",
+            provider: {
+              chassis: {
+                npm: "@ai-sdk/openai-compatible",
+                name: "Chassis Local",
+                options: {
+                  baseURL: gatewayUrl,
+                  apiKey: displayKey,
+                },
+                models: {
+                  [primaryAlias]: { name: primaryAlias },
+                },
+              },
+            },
+            model: `chassis/${primaryAlias}`,
+          },
+          null,
+          2,
+        );
+      case "aider":
+        return `OPENAI_API_BASE=${gatewayUrl}\nOPENAI_API_KEY=${displayKey}\naider --model openai/${primaryAlias}`;
+      case "continue":
+        return JSON.stringify(
+          {
+            models: [
+              {
+                title: `Chassis (${primaryAlias})`,
+                provider: "openai",
+                model: primaryAlias,
+                apiBase: gatewayUrl,
+                apiKey: displayKey,
+              },
+            ],
+          },
+          null,
+          2,
+        );
+      case "cline":
+        return `API Provider: OpenAI Compatible\nBase URL: ${gatewayUrl}\nAPI Key: ${displayKey}\nModel ID: ${primaryAlias}`;
+      case "curl":
+        return `curl ${gatewayUrl}/chat/completions \\\n  -H "Content-Type: application/json" \\\n  -H "Authorization: Bearer ${displayKey}" \\\n  -d '{\n    "model": "${primaryAlias}",\n    "messages": [{"role": "user", "content": "Write a Python add(a, b) function."}],\n    "stream": true\n  }'`;
+      case "claude":
+        return `Claude Code requires Anthropic Messages API (/v1/messages) compatibility.\nChassis currently exposes OpenAI /v1/chat/completions only.\nDo not expect direct Claude Code support until an Anthropic compatibility layer is added.`;
+    }
+  }
+
+  const snippet = renderGuideSnippet();
+
+  return (
+    <div className="space-y-6">
+      <header className="border-b border-[#e2dfd7] pb-4">
+        <h1 className="text-xl font-semibold tracking-tight text-[#16181d]">
+          API & Integrations
+        </h1>
+        <p className="mt-1 text-sm text-[#5a606b]">
+          Connect coding agents to one stable local endpoint and switch underlying models via
+          aliases.
+        </p>
+      </header>
+
+      {error ? (
+        <div role="alert" className="rounded border border-[#e7c6c2] bg-[#fdf2f0] px-4 py-3 text-sm text-[#8a2318]">
+          {error}
+        </div>
+      ) : null}
+      {notice ? (
+        <div role="status" className="rounded border border-[#b9dfd6] bg-[#eef7f5] px-4 py-2.5 text-sm text-[#0f766e]">
+          {notice}
+        </div>
+      ) : null}
+
+      <section className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <article className="rounded border border-[#e2dfd7] bg-white p-5 space-y-4">
+          <h2 className="text-sm font-semibold text-[#16181d]">Gateway Endpoint & Local Key</h2>
+
+          <div className="space-y-1">
+            <p className="text-xs text-[#5a606b]">OpenAI-Compatible Base URL</p>
+            <div className="flex items-center gap-2">
+              <code className="flex-1 rounded border border-[#e2dfd7] bg-[#f7f6f2] px-3 py-2 font-mono text-xs text-[#16181d]">
+                {gatewayUrl}
+              </code>
+              <button
+                type="button"
+                onClick={() => void copyText(gatewayUrl, "Base URL")}
+                className="rounded border border-[#d6d2c9] bg-white px-3 py-2 text-xs font-medium text-[#16181d] hover:bg-[#f2f0ea]"
+              >
+                Copy
+              </button>
+            </div>
+          </div>
+
+          <div className="space-y-1">
+            <p className="text-xs text-[#5a606b]">
+              Local API Key ({apiKeyInfo?.api_key_required ? "Required" : "Optional"})
+            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              <code className="flex-1 min-w-[180px] rounded border border-[#e2dfd7] bg-[#f7f6f2] px-3 py-2 font-mono text-xs text-[#16181d] break-all">
+                {revealedKey ?? (apiKeyInfo?.prefix || "Not generated yet")}
+              </code>
+              {revealedKey ? (
+                <button
+                  type="button"
+                  onClick={() => void copyText(revealedKey, "API key")}
+                  className="rounded border border-[#d6d2c9] bg-white px-3 py-2 text-xs font-medium text-[#16181d] hover:bg-[#f2f0ea]"
+                >
+                  Copy
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => void handleRevealKey()}
+                  className="rounded border border-[#d6d2c9] bg-white px-3 py-2 text-xs font-medium text-[#16181d] hover:bg-[#f2f0ea]"
+                >
+                  Reveal
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => void handleRotateKey()}
+                className="rounded border border-[#d6d2c9] bg-white px-3 py-2 text-xs font-medium text-[#5a606b] hover:bg-[#f2f0ea]"
+              >
+                Rotate
+              </button>
+            </div>
+          </div>
+        </article>
+
+        <form
+          onSubmit={handleCreateAlias}
+          className="rounded border border-[#e2dfd7] bg-white p-5 space-y-4"
+        >
+          <h2 className="text-sm font-semibold text-[#16181d]">Create Model Alias</h2>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label htmlFor="alias-name" className="block text-xs font-medium text-[#2d323b]">
+                Alias Name
+              </label>
+              <input
+                id="alias-name"
+                type="text"
+                value={aliasName}
+                onChange={(e) => setAliasName(e.target.value)}
+                placeholder="coding-fast"
+                className="mt-1 w-full rounded border border-[#d6d2c9] bg-white px-3 py-2 font-mono text-sm text-[#16181d]"
+              />
+            </div>
+            <div>
+              <label htmlFor="alias-model" className="block text-xs font-medium text-[#2d323b]">
+                Target Model
+              </label>
+              <select
+                id="alias-model"
+                value={selectedModelId || models[0]?.id || ""}
+                onChange={(e) => setSelectedModelId(e.target.value)}
+                className="mt-1 w-full rounded border border-[#d6d2c9] bg-white px-3 py-2 text-sm text-[#16181d]"
+              >
+                {models.length === 0 ? (
+                  <option value="">Import a model first</option>
+                ) : null}
+                {models.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+          <button
+            type="submit"
+            disabled={busy || models.length === 0}
+            className="rounded bg-[#0f766e] px-4 py-2 text-sm font-medium text-white hover:bg-[#0d625b] disabled:opacity-50"
+          >
+            Add alias
+          </button>
+        </form>
+      </section>
+
+      <section className="rounded border border-[#e2dfd7] bg-white overflow-hidden">
+        <div className="px-5 py-3 border-b border-[#e2dfd7]">
+          <h2 className="text-sm font-semibold text-[#16181d]">
+            Model Aliases ({aliases.length})
+          </h2>
+        </div>
+        {aliases.length === 0 ? (
+          <p className="p-5 text-sm text-[#5a606b]">
+            No aliases configured yet. Create an alias such as coding-fast above so your coding
+            agent stays decoupled from specific model filenames.
+          </p>
+        ) : (
+          <div className="divide-y divide-[#efede7]">
+            {aliases.map((item) => (
+              <div
+                key={item.id}
+                className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+              >
+                <div className="space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-mono text-sm font-semibold text-[#16181d]">
+                      {item.alias}
+                    </span>
+                    <span className="text-xs text-[#5a606b]">-&gt; {item.model_name}</span>
+                    <span
+                      className={`rounded border px-2 py-0.5 font-mono text-xs ${
+                        item.ready
+                          ? "border-[#b9dfd6] bg-[#eef7f5] text-[#0f766e]"
+                          : "border-[#d6d2c9] bg-[#f7f6f2] text-[#5a606b]"
+                      }`}
+                    >
+                      {item.ready ? "ready" : item.runtime_status}
+                    </span>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void handleActivate(item.id)}
+                    className="rounded border border-[#0f766e] bg-[#eef7f5] px-3 py-1.5 text-xs font-medium text-[#0f766e] hover:bg-[#dfeeea] disabled:opacity-50"
+                  >
+                    Activate
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleDelete(item.id)}
+                    className="rounded border border-[#d6d2c9] bg-white px-3 py-1.5 text-xs font-medium text-[#5a606b] hover:bg-[#f2f0ea]"
+                  >
+                    Delete
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+
+      <section className="rounded border border-[#e2dfd7] bg-white p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-sm font-semibold text-[#16181d]">Coding Agent Configuration</h2>
+          <div className="flex flex-wrap gap-1.5">
+            {(
+              [
+                ["opencode", "OpenCode"],
+                ["aider", "Aider"],
+                ["continue", "Continue"],
+                ["cline", "Cline / Roo Code"],
+                ["curl", "curl"],
+                ["claude", "Claude Code"],
+              ] as [ClientGuide, string][]
+            ).map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setGuide(id)}
+                className={`rounded border px-2.5 py-1 text-xs font-medium ${
+                  guide === id
+                    ? "border-[#0f766e] bg-[#eef7f5] text-[#0f766e]"
+                    : "border-[#d6d2c9] bg-white text-[#424852]"
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <pre className="rounded border border-[#e2dfd7] bg-[#faf9f6] p-4 overflow-x-auto font-mono text-xs leading-5 text-[#16181d]">
+          {snippet}
+        </pre>
+        <button
+          type="button"
+          onClick={() => void copyText(snippet, "configuration snippet")}
+          className="rounded border border-[#d6d2c9] bg-white px-3 py-1.5 text-xs font-medium text-[#16181d] hover:bg-[#f2f0ea]"
+        >
+          Copy snippet
+        </button>
+      </section>
+    </div>
+  );
+}

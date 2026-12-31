@@ -8,7 +8,7 @@ const mockHealth = {
   uptime_seconds: 1.5,
   database: { status: "connected", path: "data/chassis.db", error: null },
   control_plane: { host: "127.0.0.1", port: 8787 },
-  gateway: { host: "127.0.0.1", port: 4000, status: "planned_phase_2" },
+  gateway: { host: "127.0.0.1", port: 4000, status: "online" },
   privacy: { external_access: false, telemetry: false },
 };
 
@@ -105,12 +105,38 @@ const mockRuntimes = {
   ],
 };
 
+const mockAliases = {
+  aliases: [
+    {
+      id: "alias-1",
+      alias: "coding-fast",
+      model_id: "model-1",
+      model_name: "Qwen3-4B-Q4_K_M",
+      runtime_instance_id: null,
+      runtime_type: null,
+      runtime_status: "unloaded",
+      endpoint: null,
+      ready: false,
+      enabled: true,
+      priority: 100,
+      created_at: "2026-12-31T00:00:00Z",
+    },
+  ],
+};
+
+const mockKeyMasked = {
+  configured: true,
+  prefix: "ch_local_test...",
+  api_key_required: true,
+  gateway_url: "http://127.0.0.1:4000/v1",
+};
+
 afterEach(() => {
   vi.restoreAllMocks();
 });
 
 describe("App", () => {
-  it("renders system overview, models, runtimes, and updates persisted settings", async () => {
+  it("renders overview, models, runtimes, integrations, and persists settings", async () => {
     const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const url = typeof input === "string" ? input : input.toString();
       if (url === "/api/v1/system/health") {
@@ -124,6 +150,21 @@ describe("App", () => {
       }
       if (url === "/api/v1/runtimes") {
         return new Response(JSON.stringify(mockRuntimes), { status: 200 });
+      }
+      if (url === "/api/v1/aliases" && (!init?.method || init.method === "GET")) {
+        return new Response(JSON.stringify(mockAliases), { status: 200 });
+      }
+      if (url === "/api/v1/settings/api-key?reveal=false") {
+        return new Response(JSON.stringify(mockKeyMasked), { status: 200 });
+      }
+      if (url === "/api/v1/settings/api-key?reveal=true") {
+        return new Response(
+          JSON.stringify({ ...mockKeyMasked, api_key: "ch_local_revealed_secret" }),
+          { status: 200 },
+        );
+      }
+      if (url.startsWith("/api/v1/system/requests")) {
+        return new Response(JSON.stringify({ requests: [] }), { status: 200 });
       }
       if (url === "/api/v1/settings" && (!init?.method || init.method === "GET")) {
         return new Response(JSON.stringify(mockSettings), { status: 200 });
@@ -144,6 +185,16 @@ describe("App", () => {
     });
     expect(screen.getByText("System Overview")).toBeInTheDocument();
     expect(screen.getByText("Localhost Only")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /^API & Integrations$/i }));
+    await waitFor(() => {
+      expect(screen.getByText("Gateway Endpoint & Local Key")).toBeInTheDocument();
+    });
+    expect(screen.getByText("coding-fast")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Reveal" }));
+    await waitFor(() => {
+      expect(screen.getByText("ch_local_revealed_secret")).toBeInTheDocument();
+    });
 
     fireEvent.click(screen.getByRole("button", { name: /^Models$/i }));
     await waitFor(() => {

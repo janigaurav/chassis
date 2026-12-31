@@ -1,0 +1,422 @@
+"""OpenAI-compatible inference gateway FastAPI application."""
+
+from __future__ import annotations
+
+import json
+import logging
+import time
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from datetime import UTC, datetime
+from typing import Annotated, Any
+from uuid import uuid4
+
+import httpx
+from fastapi import Depends, FastAPI, Request
+from fastapi.responses import JSONResponse, StreamingResponse
+from sqlalchemy.orm import Session
+
+from app import __version__
+from app.api.deps import get_db
+from app.core.config import ChassisConfig, load_config
+from app.core.security import ensure_local_api_key, verify_bearer_token
+from app.gateway.base import GatewayMetricsBuffer, GatewayRequestRecord, InferenceGateway
+from app.gateway.sanitizer import GatewayRequestError, sanitize_chat_completion_payload
+from app.models.database import create_db_engine, create_session_factory, run_migrations
+from app.services.routing_service import (
+    AliasResolutionError,
+    list_aliases,
+    resolve_alias_target,
+)
+from app.services.runtime_service import RuntimeManager
+from app.services.system_service import check_database_health
+
+logger = logging.getLogger("chassis.gateway")
+
+
+class LocalHttpGateway(InferenceGateway):
+    """Default local HTTP/SSE OpenAI-compatible gateway implementation."""
+
+    def __init__(self, metrics: GatewayMetricsBuffer) -> None:
+        self.metrics = metrics
+
+    def get_recent_requests(self, limit: int = 20) -> list[dict[str, Any]]:
+        return self.metrics.recent(limit=limit)
+
+
+def _error_response(
+    status_code: int,
+    message: str,
+    code: str,
+    request_id: str,
+    error_type: str = "invalid_request_error",
+) -> JSONResponse:
+    return JSONResponse(
+        status_code=status_code,
+        content={
+            "error": {
+                "message": message,
+                "type": error_type,
+                "code": code,
+                "request_id": request_id,
+            }
+        },
+    )
+
+
+def _translate_upstream_error(
+    status_code: int,
+    raw_body: bytes,
+    request_id: str,
+) -> JSONResponse:
+    detail = f"Backend returned HTTP {status_code}"
+    code = "backend_error"
+    error_type = "api_error"
+    try:
+        parsed = json.loads(raw_body.decode("utf-8", errors="replace"))
+        err_obj = parsed.get("error") if isinstance(parsed, dict) else None
+        if isinstance(err_obj, dict) and isinstance(err_obj.get("message"), str):
+            detail = err_obj["message"]
+        elif isinstance(parsed, dict) and isinstance(parsed.get("detail"), str):
+            detail = parsed["detail"]
+    except (ValueError, TypeError):
+        pass
+
+    lower = detail.lower()
+    if "context" in lower and ("exceed" in lower or "length" in lower or "size" in lower):
+        code = "context_length_exceeded"
+        error_type = "invalid_request_error"
+    elif status_code == 400:
+        code = "invalid_request"
+        error_type = "invalid_request_error"
+    elif status_code == 503:
+        code = "runtime_unavailable"
+
+    return _error_response(status_code, detail, code, request_id, error_type=error_type)
+
+
+def create_gateway_app(
+    config: ChassisConfig | None = None,
+    shared_app: FastAPI | None = None,
+) -> FastAPI:
+    """Create the OpenAI-compatible gateway FastAPI app (:4000/v1)."""
+    resolved_config = config or (shared_app.state.config if shared_app else load_config())
+
+    @asynccontextmanager
+    async def lifespan(gw_app: FastAPI) -> AsyncIterator[None]:
+        if shared_app is not None and hasattr(shared_app.state, "session_factory"):
+            gw_app.state.config = shared_app.state.config
+            gw_app.state.session_factory = shared_app.state.session_factory
+            gw_app.state.runtime_manager = shared_app.state.runtime_manager
+            gw_app.state.gateway_metrics = shared_app.state.gateway_metrics
+            gw_app.state.owns_engine = False
+            yield
+            return
+
+        resolved_config.ensure_directories()
+        run_migrations(resolved_config.database_path)
+        engine = create_db_engine(resolved_config.database_path)
+        session_factory = create_session_factory(engine)
+        runtime_manager = RuntimeManager(resolved_config)
+        with session_factory() as db:
+            ensure_local_api_key(db, resolved_config)
+            runtime_manager.reconcile_orphaned_db_instances(db)
+            runtime_manager.detect_runtimes(db)
+
+        gw_app.state.config = resolved_config
+        gw_app.state.engine = engine
+        gw_app.state.session_factory = session_factory
+        gw_app.state.runtime_manager = runtime_manager
+        gw_app.state.gateway_metrics = GatewayMetricsBuffer()
+        gw_app.state.owns_engine = True
+        try:
+            yield
+        finally:
+            runtime_manager.shutdown()
+            engine.dispose()
+
+    gw = FastAPI(
+        title="Chassis Gateway",
+        description="OpenAI-compatible local inference gateway",
+        version=__version__,
+        lifespan=lifespan,
+    )
+
+    def authenticate(request: Request, db: Session) -> JSONResponse | None:
+        cfg: ChassisConfig = request.app.state.config
+        if not cfg.gateway.api_key_required:
+            return None
+
+        auth_header = request.headers.get("authorization", "")
+        scheme, _, token = auth_header.partition(" ")
+        if scheme.lower() != "bearer" or not token.strip():
+            return _error_response(
+                401,
+                "Missing or malformed Bearer API key.",
+                "invalid_api_key",
+                f"req_{uuid4().hex[:12]}",
+                error_type="authentication_error",
+            )
+        if not verify_bearer_token(db, token.strip()):
+            return _error_response(
+                401,
+                "Invalid local API key.",
+                "invalid_api_key",
+                f"req_{uuid4().hex[:12]}",
+                error_type="authentication_error",
+            )
+        return None
+
+    @gw.get("/health")
+    def health() -> dict[str, str]:
+        return {"status": "ok", "service": "chassis-gateway", "version": __version__}
+
+    @gw.get("/ready")
+    def ready(db: Annotated[Session, Depends(get_db)]) -> Any:
+        db_ok, db_error = check_database_health(db)
+        if not db_ok:
+            return JSONResponse(
+                status_code=503,
+                content={"status": "not_ready", "database": "error", "error": db_error},
+            )
+        return {"status": "ready", "database": "connected"}
+
+    @gw.get("/v1/health")
+    def v1_health(request: Request, db: Annotated[Session, Depends(get_db)]) -> dict[str, Any]:
+        manager: RuntimeManager = request.app.state.runtime_manager
+        aliases = list_aliases(db, manager)
+        ready_count = sum(1 for item in aliases if item["enabled"] and item["ready"])
+        return {
+            "status": "ok",
+            "service": "chassis-gateway",
+            "aliases_configured": len(aliases),
+            "aliases_ready": ready_count,
+        }
+
+    @gw.get("/v1/models")
+    def list_models(request: Request, db: Annotated[Session, Depends(get_db)]) -> Any:
+        auth_err = authenticate(request, db)
+        if auth_err is not None:
+            return auth_err
+
+        manager: RuntimeManager = request.app.state.runtime_manager
+        aliases = [item for item in list_aliases(db, manager) if item["enabled"]]
+        now_ts = int(time.time())
+        data = [
+            {
+                "id": item["alias"],
+                "object": "model",
+                "created": now_ts,
+                "owned_by": "chassis",
+                "chassis": {
+                    "model_name": item["model_name"],
+                    "runtime_type": item["runtime_type"],
+                    "status": item["runtime_status"],
+                    "ready": item["ready"],
+                },
+            }
+            for item in aliases
+        ]
+        return {"object": "list", "data": data}
+
+    @gw.post("/v1/chat/completions")
+    async def chat_completions(
+        request: Request,
+        db: Annotated[Session, Depends(get_db)],
+    ) -> Any:
+        request_id = f"req_{uuid4().hex[:12]}"
+        started_mono = time.monotonic()
+
+        auth_err = authenticate(request, db)
+        if auth_err is not None:
+            return auth_err
+
+        try:
+            payload = await request.json()
+        except (ValueError, TypeError):
+            return _error_response(400, "Invalid JSON request body.", "invalid_json", request_id)
+
+        requested_alias = payload.get("model") if isinstance(payload, dict) else None
+        is_stream = bool(payload.get("stream", False)) if isinstance(payload, dict) else False
+
+        manager: RuntimeManager = request.app.state.runtime_manager
+        metrics: GatewayMetricsBuffer = request.app.state.gateway_metrics
+
+        def record_metric(
+            status_code: int,
+            backend_type: str,
+            error_code: str | None = None,
+        ) -> None:
+            elapsed_ms = round((time.monotonic() - started_mono) * 1000, 2)
+            metrics.record(
+                GatewayRequestRecord(
+                    request_id=request_id,
+                    timestamp=datetime.now(UTC).isoformat(),
+                    alias=str(requested_alias or ""),
+                    backend_type=backend_type,
+                    status_code=status_code,
+                    duration_ms=elapsed_ms,
+                    stream=is_stream,
+                    error_code=error_code,
+                )
+            )
+
+        if not isinstance(requested_alias, str) or not requested_alias.strip():
+            record_metric(400, "none", "invalid_request")
+            return _error_response(
+                400,
+                "Field 'model' is required and must be a non-empty string.",
+                "invalid_request",
+                request_id,
+            )
+
+        try:
+            target = resolve_alias_target(db, manager, requested_alias.strip())
+            sanitized, _notes = sanitize_chat_completion_payload(
+                payload,
+                backend_type=target.backend_type,
+                target_model_name=target.model_name,
+            )
+        except AliasResolutionError as exc:
+            record_metric(exc.status_code, "none", exc.code)
+            err_type = "invalid_request_error" if exc.status_code == 404 else "api_error"
+            return _error_response(exc.status_code, exc.message, exc.code, request_id, err_type)
+        except GatewayRequestError as exc:
+            record_metric(exc.status_code, "none", exc.code)
+            return _error_response(exc.status_code, exc.message, exc.code, request_id)
+
+        upstream_url = f"{target.endpoint}/v1/chat/completions"
+
+        if not is_stream:
+            try:
+                async with httpx.AsyncClient(timeout=120.0) as client:
+                    upstream_res = await client.post(upstream_url, json=sanitized)
+            except httpx.TimeoutException:
+                record_metric(504, target.backend_type, "backend_timeout")
+                return _error_response(
+                    504,
+                    "Inference backend timed out.",
+                    "backend_timeout",
+                    request_id,
+                    error_type="api_error",
+                )
+            except httpx.RequestError:
+                record_metric(503, target.backend_type, "runtime_unavailable")
+                return _error_response(
+                    503,
+                    "Inference backend is unreachable.",
+                    "runtime_unavailable",
+                    request_id,
+                    error_type="api_error",
+                )
+
+            if upstream_res.status_code >= 400:
+                record_metric(upstream_res.status_code, target.backend_type, "backend_error")
+                return _translate_upstream_error(
+                    upstream_res.status_code,
+                    upstream_res.content,
+                    request_id,
+                )
+
+            try:
+                body = upstream_res.json()
+            except ValueError:
+                record_metric(502, target.backend_type, "invalid_backend_response")
+                return _error_response(
+                    502,
+                    "Inference backend returned invalid JSON.",
+                    "invalid_backend_response",
+                    request_id,
+                    error_type="api_error",
+                )
+
+            if isinstance(body, dict):
+                body["model"] = target.alias
+            record_metric(200, target.backend_type)
+            return JSONResponse(status_code=200, content=body, headers={"X-Request-ID": request_id})
+
+        client = httpx.AsyncClient(timeout=180.0)
+        try:
+            upstream_cm = client.stream("POST", upstream_url, json=sanitized)
+            upstream_stream = await upstream_cm.__aenter__()
+        except httpx.TimeoutException:
+            await client.aclose()
+            record_metric(504, target.backend_type, "backend_timeout")
+            return _error_response(
+                504,
+                "Inference backend timed out before streaming.",
+                "backend_timeout",
+                request_id,
+                error_type="api_error",
+            )
+        except httpx.RequestError:
+            await client.aclose()
+            record_metric(503, target.backend_type, "runtime_unavailable")
+            return _error_response(
+                503,
+                "Inference backend is unreachable.",
+                "runtime_unavailable",
+                request_id,
+                error_type="api_error",
+            )
+
+        if upstream_stream.status_code >= 400:
+            raw_err = await upstream_stream.aread()
+            status_code = upstream_stream.status_code
+            await upstream_cm.__aexit__(None, None, None)
+            await client.aclose()
+            record_metric(status_code, target.backend_type, "backend_error")
+            return _translate_upstream_error(status_code, raw_err, request_id)
+
+        async def sse_generator() -> AsyncIterator[bytes]:
+            stream_err: str | None = None
+            try:
+                async for line in upstream_stream.aiter_lines():
+                    if not line:
+                        continue
+                    if not line.startswith("data:"):
+                        continue
+                    data_str = line[5:].strip()
+                    if data_str == "[DONE]":
+                        yield b"data: [DONE]\n\n"
+                        continue
+                    try:
+                        chunk = json.loads(data_str)
+                        if isinstance(chunk, dict):
+                            chunk["model"] = target.alias
+                            encoded = json.dumps(chunk, separators=(",", ":"))
+                            yield f"data: {encoded}\n\n".encode()
+                        else:
+                            yield f"data: {data_str}\n\n".encode()
+                    except ValueError:
+                        yield f"data: {data_str}\n\n".encode()
+            except httpx.HTTPError as exc:
+                stream_err = "backend_stream_error"
+                logger.warning("Gateway stream interrupted (%s): %s", request_id, exc)
+                err_payload = json.dumps(
+                    {
+                        "error": {
+                            "message": "Inference stream interrupted.",
+                            "type": "api_error",
+                            "code": "backend_stream_error",
+                            "request_id": request_id,
+                        }
+                    }
+                )
+                yield f"data: {err_payload}\n\n".encode()
+                yield b"data: [DONE]\n\n"
+            finally:
+                await upstream_cm.__aexit__(None, None, None)
+                await client.aclose()
+                record_metric(200 if stream_err is None else 502, target.backend_type, stream_err)
+
+        return StreamingResponse(
+            sse_generator(),
+            media_type="text/event-stream",
+            headers={
+                "Cache-Control": "no-cache",
+                "X-Request-ID": request_id,
+            },
+        )
+
+    return gw
