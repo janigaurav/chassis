@@ -502,3 +502,50 @@ def test_remote_gateway_auth_injection_and_restart_persistence(
             assert chat.json()["model"] == "remote-fast"
             assert fake_openai.requests[-1]["authorization"] == f"Bearer {REMOTE_SECRET}"
             assert fake_openai.requests[-1]["body"]["model"] == "Qwen/Qwen3-4B-Instruct"
+
+
+def test_remote_runtime_blank_api_key_removes_stored_secret(
+    test_config: ChassisConfig,
+    tmp_path: Path,
+    fake_openai: FakeOpenAIServer,
+) -> None:
+    app = create_app(test_config)
+    with TestClient(app) as client:
+        model_id = _import_model(client, tmp_path)
+        register = client.post(
+            "/api/v1/runtimes/remote",
+            json={
+                "name": "Removable Key",
+                "endpoint": fake_openai.base_url,
+                "api_key": REMOTE_SECRET,
+            },
+        )
+        assert register.status_code == 200
+        rt_id = register.json()["runtime"]["id"]
+
+        started = client.post(
+            f"/api/v1/runtimes/{rt_id}/start",
+            json={"model_id": model_id, "remote_model_name": "remote-model"},
+        )
+        assert started.status_code == 200
+
+        # Explicitly removing the key disconnects the active instance and stops sending auth.
+        removed = client.post(
+            "/api/v1/runtimes/remote",
+            json={"name": "Removable Key", "endpoint": fake_openai.base_url, "api_key": ""},
+        )
+        assert removed.status_code == 200
+        assert REMOTE_SECRET not in removed.text
+        runtimes = client.get("/api/v1/runtimes").json()["runtimes"]
+        remote = next(item for item in runtimes if item["id"] == rt_id)
+        assert remote["active_instance"] is None
+        assert remote["recent_instances"][0]["status"] == "stopped"
+
+        rejected = client.post(
+            f"/api/v1/runtimes/{rt_id}/start",
+            json={"model_id": model_id, "remote_model_name": "remote-model"},
+        )
+        assert rejected.status_code == 502
+        assert rejected.json()["detail"] == "Remote endpoint rejected the API key."
+        assert fake_openai.requests[-1]["method"] == "GET"
+        assert fake_openai.requests[-1]["authorization"] is None

@@ -199,4 +199,143 @@ describe("RemoteRuntimesSection", () => {
       expect.objectContaining({ method: "DELETE" }),
     );
   });
+
+  it("warns about unencrypted HTTP endpoints except for local addresses", () => {
+    render(<RemoteRuntimesSection runtimes={[]} models={[model]} onRefresh={vi.fn()} />);
+
+    const endpointInput = screen.getByLabelText("Endpoint URL");
+    fireEvent.change(endpointInput, { target: { value: "http://gpu.example.com/v1" } });
+    expect(screen.getByText(/this endpoint uses unencrypted HTTP/i)).toBeInTheDocument();
+
+    fireEvent.change(endpointInput, { target: { value: "http://127.0.0.1:8000" } });
+    expect(screen.queryByText(/this endpoint uses unencrypted HTTP/i)).not.toBeInTheDocument();
+
+    fireEvent.change(endpointInput, { target: { value: "http://[::1]:8000" } });
+    expect(screen.queryByText(/this endpoint uses unencrypted HTTP/i)).not.toBeInTheDocument();
+
+    fireEvent.change(endpointInput, { target: { value: "https://gpu.example.com" } });
+    expect(screen.queryByText(/this endpoint uses unencrypted HTTP/i)).not.toBeInTheDocument();
+
+    const { rerender } = render(
+      <RemoteRuntimesSection runtimes={[]} models={[model]} onRefresh={vi.fn()} />,
+    );
+    rerender(
+      <RemoteRuntimesSection
+        runtimes={[{ ...remoteRuntime, endpoint: "http://10.0.0.5:8000" }]}
+        models={[model]}
+        onRefresh={vi.fn()}
+      />,
+    );
+    expect(
+      screen.getByText("Unencrypted HTTP endpoint: prompts and API keys travel without TLS."),
+    ).toBeInTheDocument();
+  });
+
+  it("shows recent failed connection attempts", () => {
+    const runtimeWithFailure: RuntimeItem = {
+      ...remoteRuntime,
+      recent_instances: [
+        {
+          id: "inst-failed",
+          runtime_id: "rt-remote",
+          model_id: "model-1",
+          model_name: "Qwen3-4B-Q4_K_M",
+          pid: null,
+          port: null,
+          endpoint: "https://gpu.example.com",
+          status: "failed",
+          config: { remote_model_name: "Qwen/Qwen3-4B-Instruct" },
+          started_at: "2026-12-31T05:00:00Z",
+          last_health_check: null,
+          last_error: "Remote endpoint rejected the API key.",
+          log_path: null,
+        },
+        {
+          id: "inst-stopped",
+          runtime_id: "rt-remote",
+          model_id: "model-1",
+          model_name: "Qwen3-4B-Q4_K_M",
+          pid: null,
+          port: null,
+          endpoint: "https://gpu.example.com",
+          status: "stopped",
+          config: {},
+          started_at: "2026-12-30T05:00:00Z",
+          last_health_check: null,
+          last_error: null,
+          log_path: null,
+        },
+      ],
+    };
+
+    render(
+      <RemoteRuntimesSection
+        runtimes={[runtimeWithFailure]}
+        models={[model]}
+        onRefresh={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText("Recent activity")).toBeInTheDocument();
+    expect(screen.getByText("failed")).toBeInTheDocument();
+    expect(screen.getByText("stopped")).toBeInTheDocument();
+    expect(screen.getByText("Remote endpoint rejected the API key.")).toBeInTheDocument();
+  });
+
+  it("edits a runtime and explicitly replaces or removes its stored API key", async () => {
+    const fetchMock = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(async () => jsonResponse({ runtime: remoteRuntime }));
+    const onRefresh = vi.fn().mockResolvedValue(undefined);
+
+    render(
+      <RemoteRuntimesSection
+        runtimes={[remoteRuntime]}
+        models={[model]}
+        onRefresh={onRefresh}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Edit Colab GPU" }));
+    expect(screen.getByText("Edit Remote Runtime")).toBeInTheDocument();
+    expect(screen.getByLabelText("Runtime Name")).toHaveValue("Colab GPU");
+    expect(screen.getByLabelText("Endpoint URL")).toHaveValue("https://gpu.example.com");
+
+    fireEvent.change(screen.getByLabelText("API Key (optional)"), {
+      target: { value: "hf_new_secret" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+
+    await waitFor(() => {
+      expect(
+        screen.getByText("Updated remote runtime 'Colab GPU' with a new API key."),
+      ).toBeInTheDocument();
+    });
+    let registerCall = fetchMock.mock.calls.at(-1);
+    expect(registerCall?.[0]).toBe("/api/v1/runtimes/remote");
+    expect(JSON.parse(String(registerCall?.[1]?.body))).toEqual({
+      name: "Colab GPU",
+      endpoint: "https://gpu.example.com",
+      api_key: "hf_new_secret",
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Edit Colab GPU" }));
+    const removeKeyCheckbox = screen.getByLabelText("Remove stored API key");
+    fireEvent.click(removeKeyCheckbox);
+    expect(removeKeyCheckbox).toBeChecked();
+    expect(screen.getByLabelText("API Key (optional)")).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+
+    await waitFor(() => {
+      expect(
+        screen.getByText("Updated remote runtime 'Colab GPU' and removed its stored API key."),
+      ).toBeInTheDocument();
+    });
+    registerCall = fetchMock.mock.calls.at(-1);
+    expect(JSON.parse(String(registerCall?.[1]?.body))).toEqual({
+      name: "Colab GPU",
+      endpoint: "https://gpu.example.com",
+      api_key: "",
+    });
+  });
 });
