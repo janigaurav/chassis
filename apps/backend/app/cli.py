@@ -34,7 +34,7 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--config", type=Path, default=None, help="Optional YAML config override")
 
-    subparsers = parser.add_subparsers(dest="command", required=True)
+    subparsers = parser.add_subparsers(dest="command", required=False)
 
     start_parser = subparsers.add_parser("start", help="Start the local Chassis server")
     start_parser.add_argument("--host", type=str, default=None, help="Override bind host")
@@ -95,15 +95,19 @@ async def _serve_dual_servers(config: ChassisConfig) -> None:
 
 def _cmd_start(args: argparse.Namespace) -> int:
     config = load_config(config_path=args.config)
-    if args.host:
+    host_override = getattr(args, "host", None)
+    port_override = getattr(args, "port", None)
+    open_browser = getattr(args, "open", False)
+
+    if host_override:
         local_hosts = ("127.0.0.1", "localhost", "::1")
-        if not config.security.external_access and args.host not in local_hosts:
+        if not config.security.external_access and host_override not in local_hosts:
             raise ConfigurationError(
                 "app.host must remain local unless security.external_access is true"
             )
-        config.app.host = args.host
-    if args.port:
-        config.app.port = args.port
+        config.app.host = host_override
+    if port_override:
+        config.app.port = port_override
 
     config.ensure_directories()
     ensure_single_instance(config.pid_file)
@@ -114,13 +118,16 @@ def _cmd_start(args: argparse.Namespace) -> int:
     dashboard_url = f"http://{config.app.host}:{config.app.port}"
     gateway_url = f"http://{config.gateway.host}:{config.gateway.port}/v1"
 
-    if args.open:
+    if open_browser:
         webbrowser.open(dashboard_url)
 
     print(f"Chassis control plane listening on {dashboard_url}")
     print(f"Chassis OpenAI gateway listening on {gateway_url}")
+    print("Press Ctrl+C to stop.")
     try:
         asyncio.run(_serve_dual_servers(config))
+    except KeyboardInterrupt:
+        print("\nChassis stopped.")
     finally:
         remove_pid_file(config.pid_file)
     return 0
@@ -162,14 +169,15 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     try:
-        if args.command == "version":
+        command = args.command or "start"
+        if command == "version":
             print(f"chassis {__version__}")
             return 0
-        if args.command == "start":
+        if command == "start":
             return _cmd_start(args)
-        if args.command == "stop":
+        if command == "stop":
             return _cmd_stop(args)
-        if args.command == "status":
+        if command == "status":
             return _cmd_status(args)
     except ChassisError as exc:
         print(f"Error [{exc.code}]: {exc.message}", file=sys.stderr)

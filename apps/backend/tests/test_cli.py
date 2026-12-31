@@ -8,9 +8,14 @@ from pathlib import Path
 
 import pytest
 
-from app.cli import main
+from app.cli import _build_parser, main
 from app.core.exceptions import InstanceAlreadyRunningError, PortConflictError
 from app.core.lifecycle import ensure_port_available, ensure_single_instance
+
+
+def test_cli_defaults_to_start() -> None:
+    args = _build_parser().parse_args([])
+    assert args.command is None
 
 
 def test_cli_version(capsys: pytest.CaptureFixture[str]) -> None:
