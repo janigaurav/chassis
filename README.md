@@ -22,14 +22,21 @@ Later phases add Ollama support, model catalog downloads, monitoring metrics, an
 
 Chassis can prepare a Google Colab free-GPU worker notebook. Colab has no provisioning API, so Chassis generates the self-contained bundle and you run it manually:
 
-1. In **Runtimes → Google Colab Free GPU**, choose **Hugging Face repo + quant** (for example `unsloth/Qwen3-4B-GGUF` + `Q4_K_M`) or **Direct GGUF URL**, optionally adjust context/session limits, and click **Generate Colab notebook**.
-2. Open [Google Colab](https://colab.research.google.com/), select a GPU runtime (T4 is enough for small quantized models), upload the downloaded `.ipynb`, and run its single code cell.
-3. The cell installs `llama.cpp`, downloads the model, starts `llama-server` with an API key, opens a free Cloudflare Quick Tunnel, health-checks the public endpoint, and prints `CHASSIS_ENDPOINT`, `CHASSIS_API_KEY`, and `CHASSIS_MODEL_ID`.
+1. In **Runtimes → Google Colab Free GPU**, use the default T4 preset (**Hugging Face repo + quant**: `unsloth/Qwen3.5-4B-GGUF` + `Q4_K_M`), pick the faster `Qwen3.5-2B` preset, choose your own **Hugging Face repo + quant**, or use a **Direct GGUF URL**. Optionally adjust context/session limits, then click **Generate Colab notebook**.
+2. Open [Google Colab](https://colab.research.google.com/), select a GPU runtime (T4), upload the downloaded `.ipynb`, and run its single code cell.
+3. The cell installs `llama.cpp`, downloads the model, starts `llama-server` with an API key, warms up and benchmarks the model, opens a free Cloudflare Quick Tunnel, health-checks the public endpoint, and prints `CHASSIS_ENDPOINT`, `CHASSIS_API_KEY`, `CHASSIS_MODEL_ID`, and measured `CHASSIS_WARM_OUTPUT_TPS`.
 4. Paste `CHASSIS_ENDPOINT` into **Remote OpenAI Endpoints** below (the generated API key is prefilled), save the runtime, connect your registered model using the printed remote model ID, and verify with **Check health** / **Quick Completion Check**.
+
+Free Colab GPU hardware and model choice:
+
+- Free Colab typically assigns a **Tesla T4** (Turing, 16 GB GDDR6 VRAM, 320+ GB/s memory bandwidth, 2,560 CUDA cores, 70 W), usually paired with ~12.7 GB system RAM and 2 vCPUs. Assignment is dynamic and not guaranteed; Colab's FAQ says GPU availability, idle/max lifetime, and usage limits vary over time (free notebooks run at most 12 hours when available).
+- Default recommendation: **`unsloth/Qwen3.5-4B-GGUF` `Q4_K_M`** (~2.74 GB). A real T4 `llama.cpp` benchmark (`ggml-org/llama.cpp` issue #29513, 16k context, CUDA, q8_0 KV cache) measured **~61 tok/s warm output** — comfortably above 40 tok/s and close to a ~70 tok/s target.
+- Faster/lighter option: **`unsloth/Qwen3.5-2B-GGUF` `Q4_K_M`** (~1.28 GB). Smaller models trade some quality for more speed; 8B-class models land around ~49 tok/s on T4.
+- The generated notebook warms up with two short completions and prints the measured speed as `CHASSIS_WARM_OUTPUT_TPS`, so you can verify throughput on your actual assigned GPU.
 
 The notebook supports an optional Hugging Face token for gated repositories, configurable context size and parallel slots, a max session auto-stop timer (default 180 minutes), and an idle auto-stop timer (default 60 minutes; `0` disables either timer).
 
-Free Colab caveats: sessions can disconnect or be reclaimed without warning, GPU availability and hours are not guaranteed, and traffic passes through a public Cloudflare Quick Tunnel protected by the generated API key. Chassis does not auto-provision or auto-stop Colab sessions; stop the Colab cell when done.
+Free Colab caveats: sessions can disconnect or be reclaimed without warning, GPU availability and hours are not guaranteed, and traffic passes through a public Cloudflare Quick Tunnel protected by the generated API key. Google's Colab FAQ prohibits remote-control (SSH/remote desktop) and web-service/file-hosting use on free managed runtimes without compute units, and notes those runtimes may be terminated without warning; use this only for personal interactive work, comply with Colab's terms, and stop the Colab cell when done. Chassis does not auto-provision or auto-stop Colab sessions.
 
 Direct API: `POST /api/v1/runtimes/colab/notebook`.
 

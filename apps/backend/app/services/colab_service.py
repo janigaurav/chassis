@@ -478,6 +478,48 @@ def wait_for_local_server(port, api_key, process, timeout=600):
     raise RuntimeError("Timed out waiting for llama-server to become ready.")
 
 
+def post_chat_completion(port, api_key, model_name, max_tokens):
+    payload = {
+        "model": model_name,
+        "messages": [{"role": "user", "content": "Reply with OK."}],
+        "max_tokens": max_tokens,
+        "temperature": 0,
+        "stream": False,
+    }
+    request = urllib.request.Request(
+        f"http://127.0.0.1:{port}/v1/chat/completions",
+        data=json.dumps(payload).encode("utf-8"),
+        headers={
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {api_key}",
+            "User-Agent": "chassis-colab/1.0",
+        },
+        method="POST",
+    )
+    started = time.time()
+    with urllib.request.urlopen(request, timeout=300) as response:
+        data = json.loads(response.read().decode("utf-8"))
+    elapsed = max(time.time() - started, 1e-6)
+    usage = data.get("usage") or {}
+    completion_tokens = int(usage.get("completion_tokens") or 0)
+    return elapsed, completion_tokens
+
+
+def warmup_and_benchmark(port, api_key, model_name):
+    log("Warming up the model (the first request can be slow on a cold CUDA cache)...")
+    post_chat_completion(port, api_key, model_name, max_tokens=16)
+    elapsed, completion_tokens = post_chat_completion(port, api_key, model_name, max_tokens=48)
+    if completion_tokens <= 0:
+        log(f"Warmup completion finished in {elapsed:.2f}s.")
+        return None
+    tokens_per_second = completion_tokens / elapsed
+    log(
+        f"Warm output speed: {completion_tokens} tokens in {elapsed:.2f}s "
+        f"(~{tokens_per_second:.1f} tok/s)"
+    )
+    return tokens_per_second
+
+
 def start_tunnel(cloudflared, port):
     log_path = LOG_DIR / "cloudflared.log"
     if log_path.exists():
@@ -559,6 +601,7 @@ def main():
     tunnel_process = None
     try:
         wait_for_local_server(port, api_key, server_process, timeout=600)
+        warm_tps = warmup_and_benchmark(port, api_key, model_name)
         log("llama-server is ready locally. Starting Cloudflare Quick Tunnel...")
         tunnel_process, public_url = start_tunnel(cloudflared, port)
         log("Waiting for the public tunnel to respond...")
@@ -586,6 +629,8 @@ def main():
         print(f"CHASSIS_ENDPOINT={public_url}", flush=True)
         print(f"CHASSIS_API_KEY={api_key}", flush=True)
         print(f"CHASSIS_MODEL_ID={model_name}", flush=True)
+        if warm_tps is not None:
+            print(f"CHASSIS_WARM_OUTPUT_TPS={warm_tps:.1f}", flush=True)
         print(f"LOCAL_ENDPOINT=http://127.0.0.1:{port}", flush=True)
         print("=" * 72, flush=True)
         print(
@@ -685,18 +730,21 @@ def _build_markdown_cells(
         "1. In Colab, open **Runtime → Change runtime type** and select a **GPU** "
         "(T4 is enough for small quantized models).\n",
         "2. Run the single code cell below. It installs `llama.cpp`, downloads the model, "
-        "starts `llama-server`, opens a free Cloudflare Quick Tunnel, health-checks the "
-        "public endpoint, and prints `CHASSIS_ENDPOINT`, `CHASSIS_API_KEY`, and "
-        "`CHASSIS_MODEL_ID`.\n",
+        "starts `llama-server`, warms up and benchmarks the model, opens a free Cloudflare "
+        "Quick Tunnel, health-checks the public endpoint, and prints `CHASSIS_ENDPOINT`, "
+        "`CHASSIS_API_KEY`, `CHASSIS_MODEL_ID`, and `CHASSIS_WARM_OUTPUT_TPS`.\n",
         "3. Keep the cell running. Paste `CHASSIS_ENDPOINT` into Chassis → Runtimes → "
         "Remote OpenAI Endpoints. The matching API key is prefilled when you generate this "
         f"notebook; use remote model ID {_md_code(model_name)} when connecting the model.\n",
         "\n",
         "> **Free Colab caveats:** free sessions can disconnect or be reclaimed without "
-        "warning, and GPU availability/hours are not guaranteed. Chassis cannot start or "
+        "warning, and GPU availability/hours are not guaranteed (a T4 is typical, not "
+        "guaranteed). Google's Colab FAQ restricts remote-control and web-service use on "
+        "free managed runtimes without compute units; use this only for personal "
+        "interactive work and stop the cell when you are done. Chassis cannot start or "
         "stop Colab for you because Colab has no provisioning API. The tunnel is public "
         "but the API is protected by the generated API key. Traffic between your machine "
-        "and Colab passes through Cloudflare. Stop the cell when you are done.\n",
+        "and Colab passes through Cloudflare.\n",
         "\n",
         f"Auto-stop: {max_session_minutes} minute session limit"
         + (

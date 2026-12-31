@@ -66,6 +66,9 @@ def test_generate_colab_notebook_for_hf_repo(test_config: ChassisConfig) -> None
         assert "CHASSIS_ENDPOINT=" in script
         assert "CHASSIS_API_KEY=" in script
         assert "CHASSIS_MODEL_ID=" in script
+        assert "CHASSIS_WARM_OUTPUT_TPS=" in script
+        assert "/v1/chat/completions" in script
+        assert "Warm output speed" in script
         assert "cloudflared" in script
         assert "trycloudflare" in script
         assert "--api-key" in script

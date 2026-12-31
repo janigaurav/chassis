@@ -85,6 +85,35 @@ afterEach(() => {
 });
 
 describe("ColabNotebookSection", () => {
+  it("defaults to the recommended T4 model and shows hardware guidance", () => {
+    render(<ColabNotebookSection onGenerated={vi.fn()} />);
+
+    expect(screen.getByLabelText("Hugging Face Repository")).toHaveValue(
+      "unsloth/Qwen3.5-4B-GGUF",
+    );
+    expect(screen.getByLabelText("Quantization")).toHaveValue("Q4_K_M");
+    expect(screen.getByLabelText("T4 Model Preset")).toHaveValue("balanced");
+    expect(screen.getByText(/Recommended for free Colab/)).toBeInTheDocument();
+    expect(screen.getByText(/16 GB GDDR6 VRAM/)).toBeInTheDocument();
+    expect(screen.getByText(/Assignment is not guaranteed/)).toBeInTheDocument();
+    expect(screen.getByText(/~61 tok\/s warm output/)).toBeInTheDocument();
+    expect(screen.getByText(/CHASSIS_WARM_OUTPUT_TPS/)).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("T4 Model Preset"), {
+      target: { value: "fast" },
+    });
+    expect(screen.getByLabelText("Hugging Face Repository")).toHaveValue(
+      "unsloth/Qwen3.5-2B-GGUF",
+    );
+    expect(screen.getByLabelText("Quantization")).toHaveValue("Q4_K_M");
+
+    fireEvent.change(screen.getByLabelText("Hugging Face Repository"), {
+      target: { value: "acme/demo-GGUF" },
+    });
+    expect(screen.getByLabelText("T4 Model Preset")).toHaveValue("custom");
+    expect(screen.getByLabelText("Hugging Face Repository")).toHaveValue("acme/demo-GGUF");
+  });
+
   it("generates and downloads a Hugging Face Colab notebook bundle", async () => {
     const fetchMock = vi
       .spyOn(globalThis, "fetch")

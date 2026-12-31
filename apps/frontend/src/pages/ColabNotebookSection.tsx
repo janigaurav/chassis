@@ -15,6 +15,23 @@ interface ColabNotebookSectionProps {
   onGenerated: (info: GeneratedColabNotebook) => void;
 }
 
+const T4_PRESETS = [
+  {
+    id: "balanced",
+    label: "Qwen3.5-4B Q4_K_M — balanced, ~61 tok/s on T4 (recommended)",
+    hfRepo: "unsloth/Qwen3.5-4B-GGUF",
+    hfQuant: "Q4_K_M",
+  },
+  {
+    id: "fast",
+    label: "Qwen3.5-2B Q4_K_M — faster, lighter quality",
+    hfRepo: "unsloth/Qwen3.5-2B-GGUF",
+    hfQuant: "Q4_K_M",
+  },
+] as const;
+
+type T4PresetId = (typeof T4_PRESETS)[number]["id"] | "custom";
+
 function downloadNotebookFile(filename: string, contents: string) {
   const blob = new Blob([contents], { type: "application/x-ipynb+json" });
   const url = URL.createObjectURL(blob);
@@ -30,8 +47,9 @@ function downloadNotebookFile(filename: string, contents: string) {
 
 export function ColabNotebookSection({ onGenerated }: ColabNotebookSectionProps) {
   const [sourceType, setSourceType] = useState<ColabSourceType>("hf_repo");
-  const [hfRepo, setHfRepo] = useState("");
-  const [hfQuant, setHfQuant] = useState("Q4_K_M");
+  const [presetId, setPresetId] = useState<T4PresetId>(T4_PRESETS[0].id);
+  const [hfRepo, setHfRepo] = useState<string>(T4_PRESETS[0].hfRepo);
+  const [hfQuant, setHfQuant] = useState<string>(T4_PRESETS[0].hfQuant);
   const [ggufUrl, setGgufUrl] = useState("");
   const [ggufFilename, setGgufFilename] = useState("");
   const [hfToken, setHfToken] = useState("");
@@ -43,6 +61,17 @@ export function ColabNotebookSection({ onGenerated }: ColabNotebookSectionProps)
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<ColabNotebookResponse | null>(null);
+
+  function handlePresetChange(value: string) {
+    const preset = T4_PRESETS.find((item) => item.id === value);
+    if (!preset) {
+      return;
+    }
+    setPresetId(preset.id);
+    setHfRepo(preset.hfRepo);
+    setHfQuant(preset.hfQuant);
+    setError(null);
+  }
 
   async function handleGenerate(event: FormEvent) {
     event.preventDefault();
@@ -125,11 +154,29 @@ export function ColabNotebookSection({ onGenerated }: ColabNotebookSectionProps)
         </a>
       </div>
 
+      <div className="rounded border border-[#cfe0dc] bg-[#f4f9f7] px-4 py-3 text-xs text-[#2d4a44] space-y-1.5">
+        <p className="text-sm font-medium text-[#0f766e]">Recommended for free Colab (Tesla T4)</p>
+        <p>
+          Free Colab typically assigns an <strong>NVIDIA Tesla T4</strong>: 16 GB GDDR6 VRAM,
+          320+ GB/s memory bandwidth, 2,560 CUDA cores, and 70 W, usually paired with about
+          12.7 GB system RAM and 2 vCPUs. Assignment is not guaranteed and varies with demand.
+        </p>
+        <p>
+          Default: <span className="font-mono">Qwen3.5-4B-GGUF Q4_K_M</span> (~2.74 GB). A
+          real T4 llama.cpp benchmark at 16k context measured ~61 tok/s warm output
+          (llama.cpp issue #29513) — comfortably above 40 tok/s and close to your ~70 tok/s
+          target. Use the 2B preset if you want a lighter, faster model with lower quality. The
+          notebook warms up the model and prints measured{" "}
+          <span className="font-mono">CHASSIS_WARM_OUTPUT_TPS</span>.
+        </p>
+      </div>
+
       <div className="rounded border border-[#ead9b5] bg-[#fdf7e8] px-3 py-2 text-xs text-[#8a5a12]">
-        Free Colab caveats: sessions can disconnect or be reclaimed without warning, GPU hours
-        and availability are not guaranteed, and traffic between your machine and Colab passes
-        through a public Cloudflare Quick Tunnel protected by the generated API key. Stop the
-        Colab cell when you are done.
+        Free Colab caveats: sessions can disconnect or be reclaimed without warning, and GPU
+        assignment/hours are not guaranteed. Google's Colab FAQ restricts remote-control and
+        web-service use on free managed runtimes without compute units; use this for personal
+        interactive work and stop the cell when done. Traffic passes through a public Cloudflare
+        Quick Tunnel protected by the generated API key.
       </div>
 
       {error ? (
@@ -159,6 +206,27 @@ export function ColabNotebookSection({ onGenerated }: ColabNotebookSectionProps)
       ) : null}
 
       <form onSubmit={handleGenerate} className="space-y-4">
+        {sourceType === "hf_repo" ? (
+          <div>
+            <label htmlFor="colab-t4-preset" className="block text-sm font-medium text-[#2d323b]">
+              T4 Model Preset
+            </label>
+            <select
+              id="colab-t4-preset"
+              value={presetId}
+              onChange={(e) => handlePresetChange(e.target.value)}
+              className="mt-1 w-full rounded border border-[#d6d2c9] bg-white px-3 py-2 text-sm text-[#16181d]"
+            >
+              {T4_PRESETS.map((preset) => (
+                <option key={preset.id} value={preset.id}>
+                  {preset.label}
+                </option>
+              ))}
+              {presetId === "custom" ? <option value="custom">Custom</option> : null}
+            </select>
+          </div>
+        ) : null}
+
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div>
             <label htmlFor="colab-source-type" className="block text-sm font-medium text-[#2d323b]">
@@ -187,9 +255,12 @@ export function ColabNotebookSection({ onGenerated }: ColabNotebookSectionProps)
                 <input
                   id="colab-hf-repo"
                   type="text"
-                  placeholder="unsloth/Qwen3-4B-GGUF"
+                  placeholder="unsloth/Qwen3.5-4B-GGUF"
                   value={hfRepo}
-                  onChange={(e) => setHfRepo(e.target.value)}
+                  onChange={(e) => {
+                    setHfRepo(e.target.value);
+                    setPresetId("custom");
+                  }}
                   className="mt-1 w-full rounded border border-[#d6d2c9] bg-white px-3 py-2 font-mono text-sm text-[#16181d]"
                 />
               </div>
@@ -202,7 +273,10 @@ export function ColabNotebookSection({ onGenerated }: ColabNotebookSectionProps)
                   type="text"
                   placeholder="Q4_K_M"
                   value={hfQuant}
-                  onChange={(e) => setHfQuant(e.target.value)}
+                  onChange={(e) => {
+                    setHfQuant(e.target.value);
+                    setPresetId("custom");
+                  }}
                   className="mt-1 w-full rounded border border-[#d6d2c9] bg-white px-3 py-2 font-mono text-sm text-[#16181d]"
                 />
               </div>
