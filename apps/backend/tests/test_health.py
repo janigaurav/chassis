@@ -25,7 +25,8 @@ def test_health_and_readiness_endpoints(test_config: ChassisConfig) -> None:
         body = sys_health.json()
         assert body["status"] == "ok"
         assert body["database"]["status"] == "connected"
-        assert body["privacy"]["telemetry"] is False
+        assert body["privacy"]["external_access"] is False
+        assert body["privacy"]["api_key_required"] is True
 
         sys_info = client.get("/api/v1/system/info")
         assert sys_info.status_code == 200

@@ -9,7 +9,7 @@ const mockHealth = {
   database: { status: "connected", path: "data/chassis.db", error: null },
   control_plane: { host: "127.0.0.1", port: 8787 },
   gateway: { host: "127.0.0.1", port: 4000, status: "online" },
-  privacy: { external_access: false, telemetry: false },
+  privacy: { external_access: false, api_key_required: true },
 };
 
 const mockInfo = {
@@ -55,7 +55,7 @@ const mockSettings = {
       ollama: { enabled: true, endpoint: "http://127.0.0.1:11434" },
     },
     defaults: { runtime: "llama_cpp", context_length: 8192, parallel_slots: 1 },
-    security: { external_access: false, telemetry: false },
+    security: { external_access: false },
   },
   persisted: {},
 };

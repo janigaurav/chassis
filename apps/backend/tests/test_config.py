@@ -17,7 +17,6 @@ def test_load_default_config(temp_repo_root: Path) -> None:
     assert config.gateway.host == "127.0.0.1"
     assert config.gateway.port == 4000
     assert config.security.external_access is False
-    assert config.security.telemetry is False
 
 
 def test_env_overrides_config(temp_repo_root: Path, monkeypatch: pytest.MonkeyPatch) -> None:

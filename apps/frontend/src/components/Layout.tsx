@@ -150,7 +150,7 @@ export function Layout({
 
         <div className="mt-auto hidden md:block px-5 py-4 border-t border-[#e2dfd7] text-xs text-[#5a606b] space-y-1">
           <p className="font-mono text-[#16181d]">127.0.0.1:8787</p>
-          <p>Local-only mode. No telemetry.</p>
+          <p>Localhost only.</p>
         </div>
       </aside>
 

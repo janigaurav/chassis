@@ -56,7 +56,7 @@ def get_system_health(
         },
         "privacy": {
             "external_access": config.security.external_access,
-            "telemetry": config.security.telemetry,
+            "api_key_required": config.gateway.api_key_required,
         },
     }
 

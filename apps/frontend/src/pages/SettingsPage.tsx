@@ -177,10 +177,10 @@ export function SettingsPage({ settingsData, onUpdated }: SettingsPageProps) {
                 </dd>
               </div>
               <div>
-                <dt className="text-xs text-[#666d78]">Network & Telemetry</dt>
+                <dt className="text-xs text-[#666d78]">Network Binding</dt>
                 <dd className="font-mono text-xs text-[#16181d]">
-                  external_access={String(settingsData.config.security.external_access)}, telemetry=
-                  {String(settingsData.config.security.telemetry)}
+                  external_access={String(settingsData.config.security.external_access)} (
+                  {settingsData.config.security.external_access ? "lan/custom" : "127.0.0.1 only"})
                 </dd>
               </div>
             </dl>

@@ -89,13 +89,13 @@ export function OverviewPage({
 
         <article className="rounded border border-[#e2dfd7] bg-white p-4">
           <p className="text-xs font-medium uppercase tracking-wider text-[#666d78]">
-            Privacy Posture
+            Network & Auth
           </p>
           <p className="mt-2 text-lg font-semibold text-[#16181d]">
             {health?.privacy.external_access ? "External Enabled" : "Localhost Only"}
           </p>
           <p className="mt-1 text-xs text-[#5a606b]">
-            Telemetry: {health?.privacy.telemetry ? "Enabled" : "Disabled"}
+            {health?.privacy.api_key_required ? "Bearer API key required" : "Local unauthenticated"}
           </p>
         </article>
       </section>

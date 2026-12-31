@@ -34,4 +34,3 @@ defaults:
 
 security:
   external_access: false
-  telemetry: false

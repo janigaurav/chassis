@@ -83,7 +83,6 @@ class DefaultsSettings(BaseModel):
 
 class SecuritySettings(BaseModel):
     external_access: bool = False
-    telemetry: bool = False
 
 
 class ChassisConfig(BaseModel):

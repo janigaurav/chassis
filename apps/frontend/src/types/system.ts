@@ -18,7 +18,7 @@ export interface SystemHealth {
   };
   privacy: {
     external_access: boolean;
-    telemetry: boolean;
+    api_key_required?: boolean;
   };
 }
 
@@ -226,7 +226,6 @@ export interface SettingsResponse {
     };
     security: {
       external_access: boolean;
-      telemetry: boolean;
     };
   };
   persisted: Record<string, unknown>;
