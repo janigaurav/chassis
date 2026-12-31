@@ -31,6 +31,10 @@ chassis = "app.cli:main"
 [tool.hatch.build.targets.wheel]
 packages = ["app"]
 
+[tool.hatch.build.targets.wheel.force-include]
+"alembic.ini" = "app/_alembic/alembic.ini"
+"migrations" = "app/_alembic/migrations"
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]

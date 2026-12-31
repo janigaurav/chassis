@@ -18,7 +18,7 @@ export function ModelsPage({
   onRefresh,
   onLoadModel,
 }: ModelsPageProps) {
-  const [importPath, setImportPath] = useState(defaultModelsDir || "C:\\Models");
+  const [importPath, setImportPath] = useState(defaultModelsDir || "models");
   const [pathEdited, setPathEdited] = useState(false);
   const [presetsPath, setPresetsPath] = useState(defaultPresetsFile || "");
   const [presetsEdited, setPresetsEdited] = useState(false);
@@ -121,7 +121,7 @@ export function ModelsPage({
                 setPathEdited(true);
                 setImportPath(e.target.value);
               }}
-              placeholder="C:\Models"
+              placeholder="./models or C:\Models"
               className="mt-1 w-full rounded border border-[#d6d2c9] bg-white px-3 py-2 font-mono text-sm text-[#16181d] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#0f766e]"
             />
           </div>
@@ -159,7 +159,7 @@ export function ModelsPage({
                 setPresetsEdited(true);
                 setPresetsPath(e.target.value);
               }}
-              placeholder="C:\Models\models.ini"
+              placeholder="./models/models.ini"
               className="mt-1 w-full rounded border border-[#d6d2c9] bg-white px-3 py-1.5 font-mono text-xs text-[#16181d] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#0f766e]"
             />
           </div>

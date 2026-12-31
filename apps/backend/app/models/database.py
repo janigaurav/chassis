@@ -44,7 +44,11 @@ def run_migrations(database_path: Path) -> None:
     """Apply pending Alembic migrations against the configured SQLite file."""
     database_path.parent.mkdir(parents=True, exist_ok=True)
     backend_root = Path(__file__).resolve().parents[2]
-    alembic_cfg = AlembicConfig(str(backend_root / "alembic.ini"))
-    alembic_cfg.set_main_option("script_location", str(backend_root / "migrations"))
+    if (backend_root / "alembic.ini").is_file():
+        alembic_root = backend_root
+    else:
+        alembic_root = Path(__file__).resolve().parents[1] / "_alembic"
+    alembic_cfg = AlembicConfig(str(alembic_root / "alembic.ini"))
+    alembic_cfg.set_main_option("script_location", str(alembic_root / "migrations"))
     alembic_cfg.set_main_option("sqlalchemy.url", build_sqlite_url(database_path))
     command.upgrade(alembic_cfg, "head")

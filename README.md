@@ -16,7 +16,7 @@ Local LLM orchestrator and OpenAI-compatible gateway for coding agents. It runs 
 - Model alias CRUD and readiness-gated activation (`/api/v1/aliases`), SSE streaming and non-streaming `/v1/chat/completions`, payload sanitization, and rotatable local API key auth (`/api/v1/settings/api-key`)
 - Local React, TypeScript, Vite, and Tailwind CSS dashboard (`Overview`, `Models`, `Runtimes`, `API & Integrations`, `Hardware`, `Monitoring`, `Settings`, `Logs`)
 
-Later phases add Ollama support, model catalog downloads, monitoring metrics, and packaged installers. See [docs/PRD.md](docs/PRD.md) for the full specification and [docs/client-compatibility-notes.md](docs/client-compatibility-notes.md) for early coding-agent payload notes.
+Still planned: Hugging Face model search and resumable GGUF downloads (Phase 4), optional Ollama adapter (Phase 3), automatic crash recovery and backoff (Phase 6), and packaged installers (Phase 7). See [docs/client-compatibility-notes.md](docs/client-compatibility-notes.md) for coding-agent payload notes, [CONTRIBUTING.md](CONTRIBUTING.md) for contributor setup, and [SECURITY.md](SECURITY.md) for our local-first security posture.
 
 ## Free Google Colab GPU (MVP)
 
@@ -49,14 +49,14 @@ Direct API: `POST /api/v1/runtimes/colab/notebook`.
 
 1. Install backend dependencies:
 
-```powershell
+```bash
 cd apps/backend
 uv sync --extra dev
 ```
 
 2. Build the dashboard:
 
-```powershell
+```bash
 cd apps/frontend
 npm install
 npm run build
@@ -64,18 +64,20 @@ npm run build
 
 3. Start Chassis (press `Ctrl+C` to stop):
 
-```powershell
+```bash
 uv run --directory apps/backend chassis
 ```
 
 Or install the `chassis` command globally in editable mode once:
 
-```powershell
+```bash
 uv tool install --editable ./apps/backend
 chassis
 ```
 
 Open `http://127.0.0.1:8787` in your browser (OpenAI-compatible gateway at `http://127.0.0.1:4000/v1`).
+
+*(On Windows PowerShell, use `npm.cmd` if ExecutionPolicy blocks `npm.ps1`.)*
 
 ## Configuration
 
@@ -85,17 +87,17 @@ Chassis binds to `127.0.0.1` by default and collects no telemetry.
 
 ## Testing
 
-Backend:
+Backend (macOS, Linux, or Windows):
 
-```powershell
+```bash
 cd apps/backend
 uv run ruff check app tests
 uv run pytest
 ```
 
-Frontend:
+Frontend (use `npm.cmd` on Windows PowerShell if `npm.ps1` is blocked):
 
-```powershell
+```bash
 cd apps/frontend
 npm run typecheck
 npm test

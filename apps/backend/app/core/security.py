@@ -6,6 +6,8 @@ import hashlib
 import hmac
 import os
 import secrets
+import shutil
+import subprocess
 from pathlib import Path
 
 from sqlalchemy.orm import Session
@@ -30,6 +32,19 @@ def _write_local_key_file(path: Path, raw_key: str) -> None:
     path.write_text(raw_key, encoding="utf-8")
     if os.name != "nt":
         os.chmod(path, 0o600)
+        return
+    icacls = shutil.which("icacls")
+    username = os.environ.get("USERNAME")
+    if icacls and username:
+        try:
+            subprocess.run(
+                [icacls, str(path), "/inheritance:r", "/grant:r", f"{username}:F"],
+                capture_output=True,
+                timeout=3,
+                check=False,
+            )
+        except (OSError, subprocess.SubprocessError):
+            pass
 
 
 def _store_key_hash(db: Session, raw_key: str) -> None:

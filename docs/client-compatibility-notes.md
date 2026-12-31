@@ -1,19 +1,36 @@
 # Local Coding-Agent Payload Notes
 
-Notes carried over from early gateway spike testing (`FreeInference/docs/phase0-spike.md`) that apply directly to local `llama-server` and `Ollama` backends in Chassis.
+Notes covering how Chassis validates and adapts OpenAI `/v1/chat/completions` payloads from coding agents such as OpenCode, Cline, Roo Code, and Continue.
 
 ## Request Quirks Observed in Coding Agents
 
-Coding agents such as Cline, Continue, and OpenCode send `/v1/chat/completions` payloads with fields that stricter OpenAI-compatible servers sometimes reject:
+Coding agents send `/v1/chat/completions` payloads with fields that stricter OpenAI-compatible servers sometimes reject:
 
 - `stream: true` paired with `stream_options: {"include_usage": true}`: some backends reject `stream_options` when `stream` is `false` or when unknown subkeys are included.
 - `max_completion_tokens` instead of `max_tokens` for newer model identifiers.
 - `tools`, `tool_choice`, and multi-turn `tool_calls` / `role: "tool"` messages.
-- Auxiliary fields such as `store`, `metadata`, `parallel_tool_calls`, `logit_bias`, and `messages[].name`.
+- Auxiliary fields such as `store`, `metadata`, `parallel_tool_calls`, `service_tier`, `logit_bias`, and `messages[].name`.
 
-## Local Backend Sanitization Targets (Phase 2 Reference)
+## Gateway Validation & Rejections
 
-| Backend | Default Local Endpoint | Streaming & Tool Calling Notes | Fields to Strip or Translate |
-|---|---|---|---|
-| `llama-server` (`llama.cpp`) | `http://127.0.0.1:8080/v1` | OpenAI SSE supported; tool calling depends on model chat template and `--jinja` | Strip `store`, `metadata`, `parallel_tool_calls`, and non-stream `stream_options`; translate `max_completion_tokens` to `max_tokens` |
-| `Ollama` | `http://127.0.0.1:11434/v1` | Supports `stream_options.include_usage`; tool calling depends on model | Strip `store`, `metadata`, `parallel_tool_calls`, and non-stream `stream_options`; translate `max_completion_tokens` to `max_tokens` |
+Chassis explicitly rejects unsupported parameters with HTTP `400` (`error.code: "unsupported_feature"`) instead of silently ignoring them:
+
+- `n` values other than `1`
+- `audio`
+- `modalities`
+- `prediction`
+- `web_search_options`
+
+## Backend Sanitization Matrix
+
+| Backend | Status | Default Endpoint | Streaming & Tool Calling Notes | Fields Stripped or Translated |
+|---|---|---|---|---|
+| `llama-server` (`llama.cpp`) | Shipped | `http://127.0.0.1:8081` (managed) | OpenAI SSE supported; tool calling depends on model chat template and `--jinja` | Strip `store`, `metadata`, `parallel_tool_calls`, `service_tier`, and non-stream `stream_options`; translate `max_completion_tokens` to `max_tokens` |
+| `remote_openai` (e.g. Colab T4) | Shipped | User-supplied HTTPS URL | Gateway injects upstream Bearer key without returning it; depends on remote server flags (use `parallel=2` for OpenCode) | Reject unsupported params above; strip non-stream `stream_options` |
+| `Ollama` | Planned (Phase 3) | `http://127.0.0.1:11434/v1` | Not yet implemented as a managed runtime adapter | Planned: strip `store`, `metadata`, `parallel_tool_calls`, `service_tier`, and non-stream `stream_options`; translate `max_completion_tokens` to `max_tokens` |
+
+## OpenCode Tips
+
+- Point `baseURL` at `http://127.0.0.1:4000/v1` and use a `ready` alias (the Integrations page selects the first enabled `ready` alias automatically).
+- OpenCode sends a session-title request and the main agent turn in parallel at startup. Use `parallel=2` on Colab/remote `llama-server` or pass `--title` in headless CLI runs.
+- Large global MCP servers (dozens of tool schemas) can consume a small local/Colab model's context window quickly.
