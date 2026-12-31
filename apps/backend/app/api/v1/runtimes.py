@@ -17,17 +17,24 @@ router = APIRouter(prefix="/runtimes", tags=["runtimes"])
 
 class StartRuntimeRequest(BaseModel):
     model_id: str = Field(..., min_length=1)
+    preset_name: str | None = Field(default=None, max_length=128)
     ctx_size: int | None = Field(default=None, ge=256, le=1048576)
-    n_gpu_layers: str = Field(default="auto", min_length=1, max_length=16)
+    n_gpu_layers: str | None = Field(default=None, min_length=1, max_length=16)
     parallel: int | None = Field(default=None, ge=1, le=64)
-    flash_attn: Literal["auto", "on", "off"] = "auto"
-    cache_type_k: str | None = Field(default="q8_0", max_length=16)
-    cache_type_v: str | None = Field(default="q8_0", max_length=16)
+    flash_attn: Literal["auto", "on", "off"] | None = None
+    cache_type_k: str | None = Field(default=None, max_length=16)
+    cache_type_v: str | None = Field(default=None, max_length=16)
     device: str | None = Field(default=None, max_length=64)
     threads: int | None = Field(default=None, ge=1, le=256)
-    fit: Literal["on", "off"] | None = "on"
-    jinja: bool = True
+    fit: Literal["on", "off"] | None = None
+    fit_target: int | None = Field(default=None, ge=0, le=65536)
+    fit_ctx: int | None = Field(default=None, ge=256, le=1048576)
+    mmproj_offload: bool | None = None
+    reasoning: Literal["on", "off", "auto"] | None = None
+    spec_type: str | None = Field(default=None, max_length=32)
+    jinja: bool | None = None
     replace_active: bool = True
+    save_profile: bool = False
 
 
 class StopRuntimeRequest(BaseModel):
@@ -99,6 +106,7 @@ def start_runtime(
             runtime_id=runtime_id,
             params=StartRuntimeParams(
                 model_id=payload.model_id,
+                preset_name=payload.preset_name,
                 ctx_size=payload.ctx_size,
                 n_gpu_layers=payload.n_gpu_layers,
                 parallel=payload.parallel,
@@ -108,8 +116,14 @@ def start_runtime(
                 device=payload.device,
                 threads=payload.threads,
                 fit=payload.fit,
+                fit_target=payload.fit_target,
+                fit_ctx=payload.fit_ctx,
+                mmproj_offload=payload.mmproj_offload,
+                reasoning=payload.reasoning,
+                spec_type=payload.spec_type,
                 jinja=payload.jinja,
                 replace_active=payload.replace_active,
+                save_profile=payload.save_profile,
             ),
         )
     except ChassisError as exc:

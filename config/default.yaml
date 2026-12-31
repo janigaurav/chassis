@@ -21,6 +21,7 @@ runtimes:
     port_range_start: 8081
     shutdown_timeout_seconds: 10
     default_device: auto
+    presets_file: null
 
   ollama:
     enabled: true

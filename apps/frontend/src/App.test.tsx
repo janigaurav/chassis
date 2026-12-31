@@ -148,6 +148,9 @@ describe("App", () => {
       if (url === "/api/v1/models") {
         return new Response(JSON.stringify(mockModels), { status: 200 });
       }
+      if (url === "/api/v1/models/presets") {
+        return new Response(JSON.stringify({ presets: [] }), { status: 200 });
+      }
       if (url === "/api/v1/runtimes") {
         return new Response(JSON.stringify(mockRuntimes), { status: 200 });
       }

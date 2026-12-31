@@ -18,9 +18,11 @@ from app.core.config import ChassisConfig
 from app.core.exceptions import ChassisError
 from app.models.model import Model
 from app.models.runtime import Runtime, RuntimeInstance
+from app.models.setting import Setting
 from app.runtimes.base import RuntimeInfo, RuntimeLaunchConfig, RuntimeState
 from app.runtimes.llama_cpp import LlamaCppAdapter
 from app.services.model_service import find_sibling_mmproj
+from app.services.preset_service import ModelRuntimeProfile, get_model_profile, save_model_profile
 
 logger = logging.getLogger("chassis.runtime.service")
 
@@ -43,17 +45,36 @@ class RuntimeServiceError(ChassisError):
 @dataclass
 class StartRuntimeParams:
     model_id: str
+    preset_name: str | None = None
     ctx_size: int | None = None
-    n_gpu_layers: str = "auto"
+    n_gpu_layers: str | None = None
     parallel: int | None = None
-    flash_attn: str = "auto"
-    cache_type_k: str | None = "q8_0"
-    cache_type_v: str | None = "q8_0"
+    flash_attn: str | None = None
+    cache_type_k: str | None = None
+    cache_type_v: str | None = None
     device: str | None = None
     threads: int | None = None
-    fit: str | None = "on"
-    jinja: bool = True
+    fit: str | None = None
+    fit_target: int | None = None
+    fit_ctx: int | None = None
+    mmproj_offload: bool | None = None
+    image_max_tokens: int | None = None
+    reasoning: str | None = None
+    embeddings: bool | None = None
+    pooling: str | None = None
+    temp: float | None = None
+    top_p: float | None = None
+    top_k: int | None = None
+    min_p: float | None = None
+    presence_penalty: float | None = None
+    repeat_penalty: float | None = None
+    spec_type: str | None = None
+    spec_ngram_mod_n_match: int | None = None
+    spec_ngram_mod_n_min: int | None = None
+    spec_ngram_mod_n_max: int | None = None
+    jinja: bool | None = None
     replace_active: bool = True
+    save_profile: bool = False
 
 
 def _find_available_port(host: str, start_port: int, attempts: int = 50) -> int:
@@ -290,11 +311,88 @@ class RuntimeManager:
             for active in active_instances:
                 self.stop_instance(db, runtime.id, active.id)
 
+        profile: dict[str, Any] = {}
+        if params.preset_name:
+            preset_row = db.get(Setting, f"llama_preset.{params.preset_name}")
+            if preset_row and isinstance(preset_row.value_json, dict):
+                profile = dict(preset_row.value_json.get("profile") or {})
+        if not profile:
+            profile = get_model_profile(db, model.id)
+
         host = self.config.runtimes.llama_cpp.default_host
         port = _find_available_port(host, self.config.runtimes.llama_cpp.port_range_start)
-        ctx_size = params.ctx_size or model.context_length or self.config.defaults.context_length
-        parallel = params.parallel or self.config.defaults.parallel_slots
-        device = params.device or self.config.runtimes.llama_cpp.default_device
+        ctx_size = (
+            params.ctx_size
+            or profile.get("ctx_size")
+            or model.context_length
+            or self.config.defaults.context_length
+        )
+        parallel = params.parallel or profile.get("parallel") or self.config.defaults.parallel_slots
+        device = (
+            params.device
+            or profile.get("device")
+            or self.config.runtimes.llama_cpp.default_device
+        )
+        n_gpu_layers = str(params.n_gpu_layers or profile.get("n_gpu_layers") or "auto")
+        flash_attn = str(params.flash_attn or profile.get("flash_attn") or "auto")
+        cache_type_k = params.cache_type_k or profile.get("cache_type_k") or "q8_0"
+        cache_type_v = params.cache_type_v or profile.get("cache_type_v") or "q8_0"
+        threads = params.threads if params.threads is not None else profile.get("threads")
+        fit = params.fit or profile.get("fit") or "on"
+        fit_target = (
+            params.fit_target if params.fit_target is not None else profile.get("fit_target")
+        )
+        fit_ctx = params.fit_ctx if params.fit_ctx is not None else profile.get("fit_ctx")
+        mmproj_offload = (
+            params.mmproj_offload
+            if params.mmproj_offload is not None
+            else profile.get("mmproj_offload")
+        )
+        image_max_tokens = (
+            params.image_max_tokens
+            if params.image_max_tokens is not None
+            else profile.get("image_max_tokens")
+        )
+        reasoning = params.reasoning or profile.get("reasoning")
+        embeddings = bool(
+            params.embeddings
+            if params.embeddings is not None
+            else profile.get("embeddings", False)
+        )
+        pooling = params.pooling or profile.get("pooling")
+        temp = params.temp if params.temp is not None else profile.get("temp")
+        top_p = params.top_p if params.top_p is not None else profile.get("top_p")
+        top_k = params.top_k if params.top_k is not None else profile.get("top_k")
+        min_p = params.min_p if params.min_p is not None else profile.get("min_p")
+        presence_penalty = (
+            params.presence_penalty
+            if params.presence_penalty is not None
+            else profile.get("presence_penalty")
+        )
+        repeat_penalty = (
+            params.repeat_penalty
+            if params.repeat_penalty is not None
+            else profile.get("repeat_penalty")
+        )
+        spec_type = params.spec_type or profile.get("spec_type")
+        spec_ngram_match = (
+            params.spec_ngram_mod_n_match
+            if params.spec_ngram_mod_n_match is not None
+            else profile.get("spec_ngram_mod_n_match")
+        )
+        spec_ngram_min = (
+            params.spec_ngram_mod_n_min
+            if params.spec_ngram_mod_n_min is not None
+            else profile.get("spec_ngram_mod_n_min")
+        )
+        spec_ngram_max = (
+            params.spec_ngram_mod_n_max
+            if params.spec_ngram_mod_n_max is not None
+            else profile.get("spec_ngram_mod_n_max")
+        )
+        jinja = bool(
+            params.jinja if params.jinja is not None else profile.get("jinja", True)
+        )
         mmproj_path = find_sibling_mmproj(model_path)
 
         instance_id = str(uuid4())
@@ -307,30 +405,72 @@ class RuntimeManager:
             host=host,
             port=port,
             ctx_size=ctx_size,
-            n_gpu_layers=params.n_gpu_layers,
+            n_gpu_layers=n_gpu_layers,
             parallel=parallel,
-            flash_attn=params.flash_attn,
-            cache_type_k=params.cache_type_k,
-            cache_type_v=params.cache_type_v,
+            flash_attn=flash_attn,
+            cache_type_k=cache_type_k,
+            cache_type_v=cache_type_v,
             device=device,
-            threads=params.threads,
-            fit=params.fit,
-            jinja=params.jinja,
+            threads=threads,
+            fit=fit,
+            fit_target=fit_target,
+            fit_ctx=fit_ctx,
+            jinja=jinja,
+            mmproj_offload=mmproj_offload,
+            image_max_tokens=image_max_tokens,
+            reasoning=reasoning,
+            embeddings=embeddings,
+            pooling=pooling,
+            temp=temp,
+            top_p=top_p,
+            top_k=top_k,
+            min_p=min_p,
+            presence_penalty=presence_penalty,
+            repeat_penalty=repeat_penalty,
+            spec_type=spec_type,
+            spec_ngram_mod_n_match=spec_ngram_match,
+            spec_ngram_mod_n_min=spec_ngram_min,
+            spec_ngram_mod_n_max=spec_ngram_max,
         )
 
         config_snapshot = {
+            "preset_name": params.preset_name or profile.get("preset_name"),
             "ctx_size": ctx_size,
-            "n_gpu_layers": params.n_gpu_layers,
+            "n_gpu_layers": n_gpu_layers,
             "parallel": parallel,
-            "flash_attn": params.flash_attn,
-            "cache_type_k": params.cache_type_k,
-            "cache_type_v": params.cache_type_v,
+            "flash_attn": flash_attn,
+            "cache_type_k": cache_type_k,
+            "cache_type_v": cache_type_v,
             "device": device,
-            "threads": params.threads,
-            "fit": params.fit,
-            "jinja": params.jinja,
+            "threads": threads,
+            "fit": fit,
+            "fit_target": fit_target,
+            "fit_ctx": fit_ctx,
+            "jinja": jinja,
             "mmproj_path": str(mmproj_path) if mmproj_path else None,
+            "mmproj_offload": mmproj_offload,
+            "image_max_tokens": image_max_tokens,
+            "reasoning": reasoning,
+            "embeddings": embeddings,
+            "pooling": pooling,
+            "temp": temp,
+            "top_p": top_p,
+            "top_k": top_k,
+            "min_p": min_p,
+            "presence_penalty": presence_penalty,
+            "repeat_penalty": repeat_penalty,
+            "spec_type": spec_type,
+            "spec_ngram_mod_n_match": spec_ngram_match,
+            "spec_ngram_mod_n_min": spec_ngram_min,
+            "spec_ngram_mod_n_max": spec_ngram_max,
         }
+
+        if params.save_profile:
+            merged_profile = dict(profile)
+            for key, val in config_snapshot.items():
+                if key != "mmproj_path" and val is not None:
+                    merged_profile[key] = val
+            save_model_profile(db, model.id, ModelRuntimeProfile(**merged_profile))
 
         instance = RuntimeInstance(
             id=instance_id,
@@ -423,16 +563,34 @@ class RuntimeManager:
 
         params = StartRuntimeParams(
             model_id=previous.model_id,
+            preset_name=cfg.get("preset_name"),
             ctx_size=cfg.get("ctx_size"),
-            n_gpu_layers=str(cfg.get("n_gpu_layers", "auto")),
+            n_gpu_layers=cfg.get("n_gpu_layers"),
             parallel=cfg.get("parallel"),
-            flash_attn=str(cfg.get("flash_attn", "auto")),
+            flash_attn=cfg.get("flash_attn"),
             cache_type_k=cfg.get("cache_type_k"),
             cache_type_v=cfg.get("cache_type_v"),
             device=cfg.get("device"),
             threads=cfg.get("threads"),
             fit=cfg.get("fit"),
-            jinja=bool(cfg.get("jinja", True)),
+            fit_target=cfg.get("fit_target"),
+            fit_ctx=cfg.get("fit_ctx"),
+            mmproj_offload=cfg.get("mmproj_offload"),
+            image_max_tokens=cfg.get("image_max_tokens"),
+            reasoning=cfg.get("reasoning"),
+            embeddings=cfg.get("embeddings"),
+            pooling=cfg.get("pooling"),
+            temp=cfg.get("temp"),
+            top_p=cfg.get("top_p"),
+            top_k=cfg.get("top_k"),
+            min_p=cfg.get("min_p"),
+            presence_penalty=cfg.get("presence_penalty"),
+            repeat_penalty=cfg.get("repeat_penalty"),
+            spec_type=cfg.get("spec_type"),
+            spec_ngram_mod_n_match=cfg.get("spec_ngram_mod_n_match"),
+            spec_ngram_mod_n_min=cfg.get("spec_ngram_mod_n_min"),
+            spec_ngram_mod_n_max=cfg.get("spec_ngram_mod_n_max"),
+            jinja=cfg.get("jinja"),
             replace_active=True,
         )
         return self.start_instance(db, runtime_id, params)

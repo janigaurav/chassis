@@ -62,6 +62,7 @@ class LlamaCppRuntimeSettings(BaseModel):
     port_range_start: int = Field(default=8081, ge=1024, le=65000)
     shutdown_timeout_seconds: float = Field(default=10.0, ge=1.0, le=60.0)
     default_device: str = "auto"
+    presets_file: str | None = None
 
 
 class OllamaRuntimeSettings(BaseModel):

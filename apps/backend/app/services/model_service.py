@@ -206,7 +206,7 @@ def delete_model(db: Session, model_id: str) -> bool:
     return True
 
 
-def serialize_model(model: Model) -> dict[str, Any]:
+def serialize_model(model: Model, profile: dict[str, Any] | None = None) -> dict[str, Any]:
     local_path = Path(model.local_path) if model.local_path else None
     file_exists = bool(local_path and local_path.is_file())
     mmproj = find_sibling_mmproj(local_path) if file_exists and local_path else None
@@ -228,6 +228,7 @@ def serialize_model(model: Model) -> dict[str, Any]:
         "file_size_bytes": model.file_size_bytes,
         "license": model.license,
         "download_status": model.download_status,
+        "profile": profile or {},
         "created_at": model.created_at.isoformat(),
         "updated_at": model.updated_at.isoformat(),
     }

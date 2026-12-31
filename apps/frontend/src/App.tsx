@@ -12,6 +12,7 @@ import {
   fetchAliases,
   fetchApiKeyInfo,
   fetchModels,
+  fetchPresets,
   fetchRecentRequests,
   fetchRuntimes,
   fetchSettings,
@@ -22,6 +23,7 @@ import type {
   AliasItem,
   ApiKeyInfo,
   GatewayRequestItem,
+  LlamaPresetItem,
   ModelItem,
   RuntimeItem,
   SettingsResponse,
@@ -36,6 +38,7 @@ export function App() {
   const [info, setInfo] = useState<SystemInfo | null>(null);
   const [settingsData, setSettingsData] = useState<SettingsResponse | null>(null);
   const [models, setModels] = useState<ModelItem[]>([]);
+  const [presets, setPresets] = useState<LlamaPresetItem[]>([]);
   const [runtimes, setRuntimes] = useState<RuntimeItem[]>([]);
   const [aliases, setAliases] = useState<AliasItem[]>([]);
   const [apiKeyInfo, setApiKeyInfo] = useState<ApiKeyInfo | null>(null);
@@ -50,6 +53,7 @@ export function App() {
         infoRes,
         settingsRes,
         modelsRes,
+        presetsRes,
         runtimesRes,
         aliasesRes,
         keyRes,
@@ -59,6 +63,7 @@ export function App() {
         fetchSystemInfo(),
         fetchSettings(),
         fetchModels(),
+        fetchPresets(),
         fetchRuntimes(),
         fetchAliases(),
         fetchApiKeyInfo(false),
@@ -68,6 +73,7 @@ export function App() {
       setInfo(infoRes);
       setSettingsData(settingsRes);
       setModels(modelsRes.models);
+      setPresets(presetsRes.presets);
       setRuntimes(runtimesRes.runtimes);
       setAliases(aliasesRes.aliases);
       setApiKeyInfo(keyRes);
@@ -112,6 +118,7 @@ export function App() {
         <ModelsPage
           models={models}
           defaultModelsDir={settingsData?.config.storage.models_directory ?? "models"}
+          defaultPresetsFile={settingsData?.config.runtimes.llama_cpp.presets_file ?? ""}
           onRefresh={() => void loadData()}
           onLoadModel={handleLoadModelInRuntime}
         />
@@ -121,6 +128,7 @@ export function App() {
         <RuntimesPage
           runtimes={runtimes}
           models={models}
+          presets={presets}
           preselectedModelId={preselectedModelId}
           onRefresh={() => void loadData()}
           onOpenLogs={() => setActiveSection("logs")}

@@ -69,6 +69,33 @@ export interface SystemInfo {
   hardware_detection_note: string;
 }
 
+export interface ModelRuntimeProfile {
+  preset_name?: string;
+  device?: string;
+  ctx_size?: number;
+  n_gpu_layers?: string;
+  parallel?: number;
+  flash_attn?: "auto" | "on" | "off";
+  cache_type_k?: string;
+  cache_type_v?: string;
+  fit?: "on" | "off";
+  fit_target?: number;
+  fit_ctx?: number;
+  mmproj_offload?: boolean;
+  reasoning?: "on" | "off" | "auto";
+  embeddings?: boolean;
+  pooling?: string;
+  spec_type?: string;
+}
+
+export interface LlamaPresetItem {
+  name: string;
+  model_id: string | null;
+  model_name: string | null;
+  source_file: string;
+  profile: ModelRuntimeProfile;
+}
+
 export interface ModelItem {
   id: string;
   name: string;
@@ -86,6 +113,7 @@ export interface ModelItem {
   file_size_bytes: number | null;
   license: string | null;
   download_status: string;
+  profile?: ModelRuntimeProfile;
   created_at: string;
   updated_at: string;
 }
@@ -184,6 +212,7 @@ export interface SettingsResponse {
         enabled: boolean;
         executable: string;
         default_host: string;
+        presets_file?: string | null;
       };
       ollama: {
         enabled: boolean;

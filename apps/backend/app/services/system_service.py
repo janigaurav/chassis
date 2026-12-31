@@ -100,10 +100,11 @@ def read_control_plane_logs(logs_dir: Path, lines: int = 100) -> dict[str, Any]:
 def get_persisted_settings(db: Session) -> dict[str, Any]:
     """Load persisted user setting overrides from SQLite."""
     rows = db.execute(select(Setting).order_by(Setting.key)).scalars().all()
+    hidden_prefixes = ("security.api_key_", "model_profile.", "llama_preset.")
     return {
         row.key: row.value_json
         for row in rows
-        if not row.key.startswith("security.api_key_")
+        if not row.key.startswith(hidden_prefixes)
     }
 
 

@@ -6,11 +6,12 @@ import {
   stopRuntime,
   testRuntimeCompletion,
 } from "../services/api";
-import type { ModelItem, RuntimeItem } from "../types/system";
+import type { LlamaPresetItem, ModelItem, ModelRuntimeProfile, RuntimeItem } from "../types/system";
 
 interface RuntimesPageProps {
   runtimes: RuntimeItem[];
   models: ModelItem[];
+  presets: LlamaPresetItem[];
   preselectedModelId: string | null;
   onRefresh: () => void;
   onOpenLogs: () => void;
@@ -19,6 +20,7 @@ interface RuntimesPageProps {
 export function RuntimesPage({
   runtimes,
   models,
+  presets,
   preselectedModelId,
   onRefresh,
   onOpenLogs,
@@ -26,11 +28,14 @@ export function RuntimesPage({
   const llama = runtimes.find((rt) => rt.type === "llama.cpp") ?? runtimes[0] ?? null;
 
   const [selectedModelId, setSelectedModelId] = useState<string>("");
+  const [selectedPresetName, setSelectedPresetName] = useState<string>("");
   const [device, setDevice] = useState<string>("auto");
   const [ctxSize, setCtxSize] = useState<string>("8192");
   const [gpuLayers, setGpuLayers] = useState<string>("auto");
   const [flashAttn, setFlashAttn] = useState<"auto" | "on" | "off">("auto");
   const [cacheType, setCacheType] = useState<string>("q8_0");
+  const [reasoning, setReasoning] = useState<"" | "on" | "off" | "auto">("");
+  const [saveProfile, setSaveProfile] = useState<boolean>(false);
 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -40,6 +45,15 @@ export function RuntimesPage({
   const [probeReply, setProbeReply] = useState<string | null>(null);
   const [probing, setProbing] = useState(false);
 
+  function applyProfileToForm(profile: ModelRuntimeProfile | undefined) {
+    setDevice(profile?.device ?? "auto");
+    setCtxSize(String(profile?.ctx_size ?? 8192));
+    setGpuLayers(profile?.n_gpu_layers ?? "auto");
+    setFlashAttn(profile?.flash_attn ?? "auto");
+    setCacheType(profile?.cache_type_k ?? "q8_0");
+    setReasoning(profile?.reasoning ?? "");
+  }
+
   useEffect(() => {
     if (preselectedModelId) {
       setSelectedModelId(preselectedModelId);
@@ -47,6 +61,27 @@ export function RuntimesPage({
       setSelectedModelId(models[0].id);
     }
   }, [preselectedModelId, models, selectedModelId]);
+
+  const modelPresets = presets.filter((p) => p.model_id === selectedModelId);
+
+  useEffect(() => {
+    const model = models.find((m) => m.id === selectedModelId);
+    if (!model) {
+      return;
+    }
+    const matching = presets.filter((p) => p.model_id === model.id);
+    const defaultPreset = model.profile?.preset_name ?? matching[0]?.name ?? "";
+    setSelectedPresetName(defaultPreset);
+    applyProfileToForm(model.profile);
+  }, [selectedModelId, models, presets]);
+
+  function handlePresetChange(presetName: string) {
+    setSelectedPresetName(presetName);
+    const found = presets.find((p) => p.name === presetName);
+    if (found) {
+      applyProfileToForm(found.profile);
+    }
+  }
 
   const active = llama?.active_instance ?? null;
 
@@ -93,6 +128,7 @@ export function RuntimesPage({
     try {
       await startRuntime(llama.id, {
         model_id: selectedModelId,
+        preset_name: selectedPresetName || undefined,
         ctx_size: Number.parseInt(ctxSize, 10) || 8192,
         n_gpu_layers: gpuLayers.trim() || "auto",
         parallel: 1,
@@ -100,6 +136,8 @@ export function RuntimesPage({
         cache_type_k: cacheType,
         cache_type_v: cacheType,
         device,
+        reasoning: reasoning || undefined,
+        save_profile: saveProfile,
       });
       setNotice("llama-server launch initiated.");
       onRefresh();
@@ -170,7 +208,8 @@ export function RuntimesPage({
         <div>
           <h1 className="text-xl font-semibold tracking-tight text-[#16181d]">Runtimes</h1>
           <p className="mt-1 text-sm text-[#5a606b]">
-            Discover local inference binaries, start GGUF models, and monitor process readiness.
+            Discover local inference binaries, start GGUF models with saved models.ini presets, and
+            monitor readiness.
           </p>
         </div>
         <button
@@ -350,6 +389,26 @@ export function RuntimesPage({
               </select>
             </div>
 
+            {modelPresets.length > 0 ? (
+              <div>
+                <label htmlFor="launch-preset" className="block text-sm font-medium text-[#2d323b]">
+                  models.ini Preset
+                </label>
+                <select
+                  id="launch-preset"
+                  value={selectedPresetName}
+                  onChange={(e) => handlePresetChange(e.target.value)}
+                  className="mt-1 w-full rounded border border-[#d6d2c9] bg-white px-3 py-2 font-mono text-sm text-[#16181d]"
+                >
+                  {modelPresets.map((preset) => (
+                    <option key={preset.name} value={preset.name}>
+                      {preset.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            ) : null}
+
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
                 <label htmlFor="launch-device" className="block text-sm font-medium text-[#2d323b]">
@@ -413,31 +472,63 @@ export function RuntimesPage({
                   <option value="off">off</option>
                 </select>
               </div>
+
+              <div>
+                <label htmlFor="launch-kv" className="block text-sm font-medium text-[#2d323b]">
+                  KV Cache Type (K/V)
+                </label>
+                <select
+                  id="launch-kv"
+                  value={cacheType}
+                  onChange={(e) => setCacheType(e.target.value)}
+                  className="mt-1 w-full rounded border border-[#d6d2c9] bg-white px-3 py-2 font-mono text-sm text-[#16181d]"
+                >
+                  <option value="q8_0">q8_0</option>
+                  <option value="f16">f16</option>
+                  <option value="q4_0">q4_0</option>
+                </select>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="launch-reasoning"
+                  className="block text-sm font-medium text-[#2d323b]"
+                >
+                  Reasoning Mode
+                </label>
+                <select
+                  id="launch-reasoning"
+                  value={reasoning}
+                  onChange={(e) => setReasoning(e.target.value as "" | "on" | "off" | "auto")}
+                  className="mt-1 w-full rounded border border-[#d6d2c9] bg-white px-3 py-2 font-mono text-sm text-[#16181d]"
+                >
+                  <option value="">model default</option>
+                  <option value="auto">auto</option>
+                  <option value="on">on</option>
+                  <option value="off">off</option>
+                </select>
+              </div>
             </div>
+
+            <label className="inline-flex items-center gap-2 text-xs text-[#424852]">
+              <input
+                type="checkbox"
+                checked={saveProfile}
+                onChange={(e) => setSaveProfile(e.target.checked)}
+                className="h-4 w-4 accent-[#0f766e]"
+              />
+              Save form values as default profile for this model
+            </label>
 
             <div>
-              <label htmlFor="launch-kv" className="block text-sm font-medium text-[#2d323b]">
-                KV Cache Type (K/V)
-              </label>
-              <select
-                id="launch-kv"
-                value={cacheType}
-                onChange={(e) => setCacheType(e.target.value)}
-                className="mt-1 w-full rounded border border-[#d6d2c9] bg-white px-3 py-2 font-mono text-sm text-[#16181d]"
+              <button
+                type="submit"
+                disabled={busy || !llama.available || models.length === 0}
+                className="rounded bg-[#0f766e] px-4 py-2 text-sm font-medium text-white hover:bg-[#0d625b] disabled:opacity-50"
               >
-                <option value="q8_0">q8_0</option>
-                <option value="f16">f16</option>
-                <option value="q4_0">q4_0</option>
-              </select>
+                {busy ? "Starting..." : "Start llama-server"}
+              </button>
             </div>
-
-            <button
-              type="submit"
-              disabled={busy || !llama.available || models.length === 0}
-              className="rounded bg-[#0f766e] px-4 py-2 text-sm font-medium text-white hover:bg-[#0d625b] disabled:opacity-50"
-            >
-              {busy ? "Starting..." : "Start llama-server"}
-            </button>
           </form>
         </div>
       )}

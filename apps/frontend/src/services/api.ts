@@ -2,6 +2,7 @@ import type {
   AliasItem,
   ApiKeyInfo,
   GatewayRequestItem,
+  LlamaPresetItem,
   LogsResponse,
   ModelItem,
   RuntimeInstanceItem,
@@ -67,11 +68,36 @@ export function fetchModels(): Promise<{ models: ModelItem[] }> {
 export function importModels(
   path: string,
   recursive = true,
-): Promise<{ imported_count: number; models: ModelItem[] }> {
-  return requestJson<{ imported_count: number; models: ModelItem[] }>("/api/v1/models/import", {
+): Promise<{
+  imported_count: number;
+  presets?: { presets_imported: number; models_matched: number } | null;
+  models: ModelItem[];
+}> {
+  return requestJson<{
+    imported_count: number;
+    presets?: { presets_imported: number; models_matched: number } | null;
+    models: ModelItem[];
+  }>("/api/v1/models/import", {
     method: "POST",
     body: JSON.stringify({ path, recursive }),
   });
+}
+
+export function fetchPresets(modelId?: string): Promise<{ presets: LlamaPresetItem[] }> {
+  const qs = modelId ? `?model_id=${encodeURIComponent(modelId)}` : "";
+  return requestJson<{ presets: LlamaPresetItem[] }>(`/api/v1/models/presets${qs}`);
+}
+
+export function importPresets(
+  path?: string,
+): Promise<{ presets_file: string; presets_imported: number; models_matched: number }> {
+  return requestJson<{ presets_file: string; presets_imported: number; models_matched: number }>(
+    "/api/v1/models/import-presets",
+    {
+      method: "POST",
+      body: JSON.stringify({ path: path ?? null }),
+    },
+  );
 }
 
 export function deleteModel(modelId: string): Promise<{ deleted: boolean; id: string }> {
@@ -92,6 +118,7 @@ export function detectRuntimes(): Promise<{ runtimes: RuntimeItem[] }> {
 
 export interface StartRuntimePayload {
   model_id: string;
+  preset_name?: string;
   ctx_size?: number;
   n_gpu_layers?: string;
   parallel?: number;
@@ -99,6 +126,10 @@ export interface StartRuntimePayload {
   cache_type_k?: string;
   cache_type_v?: string;
   device?: string;
+  fit_target?: number;
+  reasoning?: "on" | "off" | "auto";
+  spec_type?: string;
+  save_profile?: boolean;
 }
 
 export function startRuntime(

@@ -20,6 +20,7 @@ from app.core.logging import close_logging, configure_logging
 from app.core.security import ensure_local_api_key
 from app.gateway.base import GatewayMetricsBuffer
 from app.models.database import create_db_engine, create_session_factory, run_migrations
+from app.services.preset_service import import_models_ini
 from app.services.runtime_service import RuntimeManager
 from app.services.system_service import check_database_health
 
@@ -44,6 +45,12 @@ def create_app(config: ChassisConfig | None = None) -> FastAPI:
             ensure_local_api_key(db, resolved_config)
             runtime_manager.reconcile_orphaned_db_instances(db)
             runtime_manager.detect_runtimes(db)
+            if resolved_config.runtimes.llama_cpp.presets_file:
+                presets_path = resolved_config.resolve_path(
+                    resolved_config.runtimes.llama_cpp.presets_file
+                )
+                if presets_path.is_file():
+                    import_models_ini(db, presets_path)
 
         app.state.config = resolved_config
         app.state.engine = engine

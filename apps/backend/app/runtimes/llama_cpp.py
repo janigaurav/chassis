@@ -170,6 +170,69 @@ def build_launch_args(
     if config.fit and _flag_supported(supported_flags, "--fit", "-fit"):
         args.extend(["--fit", config.fit])
 
+    if config.fit_target is not None and _flag_supported(
+        supported_flags, "--fit-target", "-fitt"
+    ):
+        args.extend(["--fit-target", str(config.fit_target)])
+
+    if config.fit_ctx is not None and _flag_supported(supported_flags, "--fit-ctx", "-fitc"):
+        args.extend(["--fit-ctx", str(config.fit_ctx)])
+
+    if config.mmproj_offload is False and _flag_supported(supported_flags, "--no-mmproj-offload"):
+        args.append("--no-mmproj-offload")
+    elif config.mmproj_offload is True and _flag_supported(supported_flags, "--mmproj-offload"):
+        args.append("--mmproj-offload")
+
+    if config.image_max_tokens is not None and _flag_supported(
+        supported_flags, "--image-max-tokens"
+    ):
+        args.extend(["--image-max-tokens", str(config.image_max_tokens)])
+
+    if config.reasoning and _flag_supported(supported_flags, "--reasoning", "-rea"):
+        args.extend(["--reasoning", config.reasoning])
+
+    if config.embeddings and _flag_supported(supported_flags, "--embeddings", "--embedding"):
+        args.append("--embeddings")
+
+    if config.pooling and _flag_supported(supported_flags, "--pooling"):
+        args.extend(["--pooling", config.pooling])
+
+    if config.temp is not None and _flag_supported(supported_flags, "--temp", "--temperature"):
+        args.extend(["--temp", str(config.temp)])
+
+    if config.top_p is not None and _flag_supported(supported_flags, "--top-p"):
+        args.extend(["--top-p", str(config.top_p)])
+
+    if config.top_k is not None and _flag_supported(supported_flags, "--top-k"):
+        args.extend(["--top-k", str(config.top_k)])
+
+    if config.min_p is not None and _flag_supported(supported_flags, "--min-p"):
+        args.extend(["--min-p", str(config.min_p)])
+
+    if config.presence_penalty is not None and _flag_supported(
+        supported_flags, "--presence-penalty"
+    ):
+        args.extend(["--presence-penalty", str(config.presence_penalty)])
+
+    if config.repeat_penalty is not None and _flag_supported(supported_flags, "--repeat-penalty"):
+        args.extend(["--repeat-penalty", str(config.repeat_penalty)])
+
+    if config.spec_type and _flag_supported(supported_flags, "--spec-type"):
+        args.extend(["--spec-type", config.spec_type])
+        if config.spec_type != "none":
+            if config.spec_ngram_mod_n_match is not None and _flag_supported(
+                supported_flags, "--spec-ngram-mod-n-match"
+            ):
+                args.extend(["--spec-ngram-mod-n-match", str(config.spec_ngram_mod_n_match)])
+            if config.spec_ngram_mod_n_min is not None and _flag_supported(
+                supported_flags, "--spec-ngram-mod-n-min"
+            ):
+                args.extend(["--spec-ngram-mod-n-min", str(config.spec_ngram_mod_n_min)])
+            if config.spec_ngram_mod_n_max is not None and _flag_supported(
+                supported_flags, "--spec-ngram-mod-n-max"
+            ):
+                args.extend(["--spec-ngram-mod-n-max", str(config.spec_ngram_mod_n_max)])
+
     if config.jinja and _flag_supported(supported_flags, "--jinja"):
         args.append("--jinja")
 

@@ -54,8 +54,25 @@ class RuntimeLaunchConfig:
     device: str | None = None
     threads: int | None = None
     fit: str | None = "on"
+    fit_target: int | None = None
+    fit_ctx: int | None = None
     jinja: bool = True
     mmproj_path: Path | None = None
+    mmproj_offload: bool | None = None
+    image_max_tokens: int | None = None
+    reasoning: str | None = None
+    embeddings: bool = False
+    pooling: str | None = None
+    temp: float | None = None
+    top_p: float | None = None
+    top_k: int | None = None
+    min_p: float | None = None
+    presence_penalty: float | None = None
+    repeat_penalty: float | None = None
+    spec_type: str | None = None
+    spec_ngram_mod_n_match: int | None = None
+    spec_ngram_mod_n_min: int | None = None
+    spec_ngram_mod_n_max: int | None = None
 
 
 @dataclass
