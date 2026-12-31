@@ -1506,11 +1506,7 @@ chassis/
 │
 ├── scripts/
 │   ├── install.ps1
-│   ├── install.sh
-│   ├── start.ps1
-│   ├── start.sh
-│   ├── stop.ps1
-│   └── stop.sh
+│   └── install.sh
 │
 ├── docs/
 │   ├── PRD.md
@@ -1623,7 +1619,7 @@ Objectives: Process supervision, failure recovery, API key management, port conf
 
 ## Phase 7: Packaging and Release (Week 8)
 
-Objectives: Installation scripts, startup scripts, documentation, compatibility testing, CI pipeline, release packaging.
+Objectives: Installation scripts, documentation, compatibility testing, CI pipeline, release packaging.
 
 ---
 

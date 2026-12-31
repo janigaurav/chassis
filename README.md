@@ -41,16 +41,19 @@ npm run build
 3. Start Chassis from the repository root:
 
 ```powershell
-.\scripts\start.ps1
+uv run --directory apps/backend chassis start
 ```
 
-Or run the CLI directly from `apps/backend`:
+Stop or check status from the repository root:
 
 ```powershell
-uv run chassis start
+uv run --directory apps/backend chassis stop
+uv run --directory apps/backend chassis status
 ```
 
-Open `http://127.0.0.1:8787` in your browser.
+Or install it globally in editable mode (`uv tool install -e ./apps/backend`) so `chassis start`, `chassis stop`, and `chassis status` work from any directory.
+
+Open `http://127.0.0.1:8787` in your browser (OpenAI-compatible gateway at `http://127.0.0.1:4000/v1`).
 
 ## Configuration
 
