@@ -1,0 +1,160 @@
+import type { ReactNode } from "react";
+import type { NavSection } from "../utils/format";
+
+interface LayoutProps {
+  activeSection: NavSection;
+  onSelectSection: (section: NavSection) => void;
+  statusLabel: string;
+  isHealthy: boolean;
+  children: ReactNode;
+}
+
+const NAV_ITEMS: { id: NavSection; label: string; phase?: string }[] = [
+  { id: "overview", label: "Overview" },
+  { id: "models", label: "Models", phase: "Phase 4" },
+  { id: "runtimes", label: "Runtimes", phase: "Phase 1" },
+  { id: "integrations", label: "API & Integrations", phase: "Phase 2" },
+  { id: "hardware", label: "Hardware" },
+  { id: "monitoring", label: "Monitoring", phase: "Phase 5" },
+  { id: "settings", label: "Settings" },
+  { id: "logs", label: "Logs", phase: "Phase 1" },
+];
+
+function NavIcon({ id }: { id: NavSection }) {
+  const shared = "h-4 w-4 shrink-0";
+  switch (id) {
+    case "overview":
+      return (
+        <svg className={shared} viewBox="0 0 16 16" fill="none" aria-hidden="true">
+          <rect x="2" y="2" width="5" height="5" stroke="currentColor" strokeWidth="1.5" />
+          <rect x="9" y="2" width="5" height="5" stroke="currentColor" strokeWidth="1.5" />
+          <rect x="2" y="9" width="5" height="5" stroke="currentColor" strokeWidth="1.5" />
+          <rect x="9" y="9" width="5" height="5" stroke="currentColor" strokeWidth="1.5" />
+        </svg>
+      );
+    case "models":
+      return (
+        <svg className={shared} viewBox="0 0 16 16" fill="none" aria-hidden="true">
+          <path d="M8 2L13.5 5V11L8 14L2.5 11V5L8 2Z" stroke="currentColor" strokeWidth="1.5" />
+          <path d="M8 8V14M8 8L13.5 5M8 8L2.5 5" stroke="currentColor" strokeWidth="1.5" />
+        </svg>
+      );
+    case "runtimes":
+      return (
+        <svg className={shared} viewBox="0 0 16 16" fill="none" aria-hidden="true">
+          <rect x="2" y="3" width="12" height="4" stroke="currentColor" strokeWidth="1.5" />
+          <rect x="2" y="9" width="12" height="4" stroke="currentColor" strokeWidth="1.5" />
+          <circle cx="4.5" cy="5" r="0.75" fill="currentColor" />
+          <circle cx="4.5" cy="11" r="0.75" fill="currentColor" />
+        </svg>
+      );
+    case "integrations":
+      return (
+        <svg className={shared} viewBox="0 0 16 16" fill="none" aria-hidden="true">
+          <path d="M5 5L2 8L5 11M11 5L14 8L11 11M9 3L7 13" stroke="currentColor" strokeWidth="1.5" />
+        </svg>
+      );
+    case "hardware":
+      return (
+        <svg className={shared} viewBox="0 0 16 16" fill="none" aria-hidden="true">
+          <rect x="4" y="4" width="8" height="8" stroke="currentColor" strokeWidth="1.5" />
+          <path d="M6 2V4M10 2V4M6 12V14M10 12V14M2 6H4M2 10H4M12 6H14M12 10H14" stroke="currentColor" strokeWidth="1.5" />
+        </svg>
+      );
+    case "monitoring":
+      return (
+        <svg className={shared} viewBox="0 0 16 16" fill="none" aria-hidden="true">
+          <path d="M2 11L5.5 7.5L8.5 9.5L14 4" stroke="currentColor" strokeWidth="1.5" />
+          <path d="M2 13.5H14" stroke="currentColor" strokeWidth="1.5" />
+        </svg>
+      );
+    case "settings":
+      return (
+        <svg className={shared} viewBox="0 0 16 16" fill="none" aria-hidden="true">
+          <circle cx="8" cy="8" r="2.5" stroke="currentColor" strokeWidth="1.5" />
+          <path d="M8 1.5V3.5M8 12.5V14.5M1.5 8H3.5M12.5 8H14.5M3.4 3.4L4.8 4.8M11.2 11.2L12.6 12.6M12.6 3.4L11.2 4.8M4.8 11.2L3.4 12.6" stroke="currentColor" strokeWidth="1.5" />
+        </svg>
+      );
+    case "logs":
+      return (
+        <svg className={shared} viewBox="0 0 16 16" fill="none" aria-hidden="true">
+          <path d="M3 4H13M3 8H11M3 12H9" stroke="currentColor" strokeWidth="1.5" />
+        </svg>
+      );
+  }
+}
+
+export function Layout({
+  activeSection,
+  onSelectSection,
+  statusLabel,
+  isHealthy,
+  children,
+}: LayoutProps) {
+  return (
+    <div className="min-h-screen flex flex-col md:flex-row bg-[#f7f6f2] text-[#16181d]">
+      <aside className="w-full md:w-64 shrink-0 border-b md:border-b-0 md:border-r border-[#e2dfd7] bg-[#fdfcfa] flex flex-col">
+        <div className="px-5 py-4 border-b border-[#e2dfd7] flex items-center justify-between md:block">
+          <div className="flex items-center gap-2.5">
+            <span className="inline-flex h-7 w-7 items-center justify-center rounded border border-[#cfd5d2] bg-[#eef5f3] font-mono text-xs font-semibold text-[#0f766e]">
+              CH
+            </span>
+            <div>
+              <p className="text-sm font-semibold tracking-tight text-[#16181d]">Chassis</p>
+              <p className="text-xs text-[#5a606b]">Local LLM Control Plane</p>
+            </div>
+          </div>
+          <span
+            className={`mt-0 md:mt-3 inline-flex items-center gap-1.5 rounded border px-2 py-0.5 text-xs font-medium ${
+              isHealthy
+                ? "border-[#b9dfd6] bg-[#eef7f5] text-[#0f766e]"
+                : "border-[#e7c6c2] bg-[#fdf2f0] text-[#9f2d20]"
+            }`}
+          >
+            <span
+              className={`h-1.5 w-1.5 rounded-full ${
+                isHealthy ? "bg-[#0f766e]" : "bg-[#b42318]"
+              }`}
+            />
+            {statusLabel}
+          </span>
+        </div>
+
+        <nav aria-label="Primary" className="p-3 flex md:flex-col gap-1 overflow-x-auto">
+          {NAV_ITEMS.map((item) => {
+            const active = item.id === activeSection;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => onSelectSection(item.id)}
+                className={`flex items-center justify-between gap-2 rounded px-3 py-2 text-left text-sm whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#0f766e] ${
+                  active
+                    ? "bg-[#eef5f3] text-[#0f766e] font-medium"
+                    : "text-[#424852] hover:bg-[#f0eee8] hover:text-[#16181d]"
+                }`}
+              >
+                <span className="flex items-center gap-2.5">
+                  <NavIcon id={item.id} />
+                  <span>{item.label}</span>
+                </span>
+                {item.phase ? (
+                  <span className="hidden md:inline text-[11px] font-mono text-[#767c87]">
+                    {item.phase}
+                  </span>
+                ) : null}
+              </button>
+            );
+          })}
+        </nav>
+
+        <div className="mt-auto hidden md:block px-5 py-4 border-t border-[#e2dfd7] text-xs text-[#5a606b] space-y-1">
+          <p className="font-mono text-[#16181d]">127.0.0.1:8787</p>
+          <p>Local-only mode. No telemetry.</p>
+        </div>
+      </aside>
+
+      <main className="flex-1 min-w-0 p-5 md:p-8 max-w-6xl">{children}</main>
+    </div>
+  );
+}

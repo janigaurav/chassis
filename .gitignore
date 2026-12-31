@@ -1,0 +1,42 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.venv/
+venv/
+dist/
+build/
+
+# Node / Frontend
+node_modules/
+apps/frontend/dist/
+apps/frontend/.vite/
+coverage/
+*.tsbuildinfo
+
+# Local runtime state & models (never commit)
+/data/
+/models/
+/logs/
+*.db
+*.db-journal
+*.db-wal
+*.pid
+*.gguf
+*.bin
+*.safetensors
+
+# Environment & local overrides
+.env
+.env.local
+config/local.yaml
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

@@ -1,0 +1,43 @@
+[build-system]
+requires = ["hatchling>=1.25.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "chassis-backend"
+version = "0.1.0"
+description = "Chassis local control plane and OpenAI-compatible gateway"
+requires-python = ">=3.12"
+license = { text = "Apache-2.0" }
+dependencies = [
+    "alembic>=1.14.0",
+    "fastapi>=0.115.0",
+    "psutil>=6.1.0",
+    "pydantic>=2.10.0",
+    "pyyaml>=6.0.2",
+    "sqlalchemy>=2.0.36",
+    "uvicorn[standard]>=0.34.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "httpx>=0.28.0",
+    "pytest>=8.3.0",
+    "ruff>=0.8.0",
+]
+
+[project.scripts]
+chassis = "app.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["app"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]

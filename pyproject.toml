@@ -1,0 +1,14 @@
+[project]
+name = "chassis-workspace"
+version = "0.1.0"
+description = "Chassis — Local-first LLM orchestrator and OpenAI-compatible gateway for coding agents"
+readme = "README.md"
+license = { text = "Apache-2.0" }
+requires-python = ">=3.12"
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]

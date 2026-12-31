@@ -1,0 +1,33 @@
+app:
+  host: 127.0.0.1
+  port: 8787
+  log_level: INFO
+
+gateway:
+  host: 127.0.0.1
+  port: 4000
+  api_key_required: true
+
+storage:
+  database: data/chassis.db
+  models_directory: models
+  logs_directory: logs
+
+runtimes:
+  llama_cpp:
+    enabled: true
+    executable: auto
+    default_host: 127.0.0.1
+
+  ollama:
+    enabled: true
+    endpoint: http://127.0.0.1:11434
+
+defaults:
+  runtime: llama_cpp
+  context_length: 8192
+  parallel_slots: 1
+
+security:
+  external_access: false
+  telemetry: false

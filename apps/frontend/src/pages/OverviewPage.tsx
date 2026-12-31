@@ -1,0 +1,149 @@
+import type { SystemHealth, SystemInfo } from "../types/system";
+import { formatBytes } from "../utils/format";
+
+interface OverviewPageProps {
+  health: SystemHealth | null;
+  info: SystemInfo | null;
+  error: string | null;
+  onRefresh: () => void;
+}
+
+export function OverviewPage({ health, info, error, onRefresh }: OverviewPageProps) {
+  return (
+    <div className="space-y-6">
+      <header className="flex flex-wrap items-start justify-between gap-4 border-b border-[#e2dfd7] pb-4">
+        <div>
+          <h1 className="text-xl font-semibold tracking-tight text-[#16181d]">System Overview</h1>
+          <p className="mt-1 text-sm text-[#5a606b]">
+            Local-first control plane status, storage readiness, and baseline host resources.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={onRefresh}
+          className="rounded border border-[#d6d2c9] bg-white px-3 py-1.5 text-sm font-medium text-[#16181d] hover:bg-[#f2f0ea] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0f766e]"
+        >
+          Refresh status
+        </button>
+      </header>
+
+      {error ? (
+        <div
+          role="alert"
+          className="rounded border border-[#e7c6c2] bg-[#fdf2f0] px-4 py-3 text-sm text-[#8a2318]"
+        >
+          Could not reach local Chassis API: {error}
+        </div>
+      ) : null}
+
+      <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <article className="rounded border border-[#e2dfd7] bg-white p-4">
+          <p className="text-xs font-medium uppercase tracking-wider text-[#666d78]">
+            Control Plane
+          </p>
+          <p className="mt-2 text-lg font-semibold text-[#16181d]">
+            {health ? (health.status === "ok" ? "Online" : health.status) : "Checking..."}
+          </p>
+          <p className="mt-1 font-mono text-xs text-[#5a606b]">
+            {health
+              ? `http://${health.control_plane.host}:${health.control_plane.port}`
+              : "127.0.0.1:8787"}
+          </p>
+        </article>
+
+        <article className="rounded border border-[#e2dfd7] bg-white p-4">
+          <p className="text-xs font-medium uppercase tracking-wider text-[#666d78]">
+            Database (SQLite)
+          </p>
+          <p className="mt-2 text-lg font-semibold text-[#16181d]">
+            {health ? health.database.status : "Checking..."}
+          </p>
+          <p className="mt-1 truncate font-mono text-xs text-[#5a606b]" title={health?.database.path}>
+            {health?.database.path ?? "data/chassis.db"}
+          </p>
+        </article>
+
+        <article className="rounded border border-[#e2dfd7] bg-white p-4">
+          <p className="text-xs font-medium uppercase tracking-wider text-[#666d78]">
+            Inference Gateway
+          </p>
+          <p className="mt-2 text-lg font-semibold text-[#16181d]">Planned (Phase 2)</p>
+          <p className="mt-1 font-mono text-xs text-[#5a606b]">
+            {health ? `http://${health.gateway.host}:${health.gateway.port}/v1` : "127.0.0.1:4000/v1"}
+          </p>
+        </article>
+
+        <article className="rounded border border-[#e2dfd7] bg-white p-4">
+          <p className="text-xs font-medium uppercase tracking-wider text-[#666d78]">
+            Privacy Posture
+          </p>
+          <p className="mt-2 text-lg font-semibold text-[#16181d]">
+            {health?.privacy.external_access ? "External Enabled" : "Localhost Only"}
+          </p>
+          <p className="mt-1 text-xs text-[#5a606b]">
+            Telemetry: {health?.privacy.telemetry ? "Enabled" : "Disabled"}
+          </p>
+        </article>
+      </section>
+
+      <section className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <article className="rounded border border-[#e2dfd7] bg-white p-5">
+          <h2 className="text-sm font-semibold text-[#16181d]">Host Hardware Baseline</h2>
+          {info ? (
+            <dl className="mt-4 space-y-3 text-sm">
+              <div className="flex justify-between gap-4 border-b border-[#f0ede6] pb-2">
+                <dt className="text-[#5a606b]">Operating System</dt>
+                <dd className="font-mono text-right text-[#16181d]">
+                  {info.os.system} {info.os.release} ({info.os.architecture})
+                </dd>
+              </div>
+              <div className="flex justify-between gap-4 border-b border-[#f0ede6] pb-2">
+                <dt className="text-[#5a606b]">Processor</dt>
+                <dd className="font-mono text-right text-[#16181d]">
+                  {info.cpu.logical_cores} logical / {info.cpu.physical_cores} physical cores
+                </dd>
+              </div>
+              <div className="flex justify-between gap-4 border-b border-[#f0ede6] pb-2">
+                <dt className="text-[#5a606b]">System Memory</dt>
+                <dd className="font-mono text-right text-[#16181d]">
+                  {formatBytes(info.memory.available_bytes)} free / {formatBytes(info.memory.total_bytes)}
+                </dd>
+              </div>
+              <div className="flex justify-between gap-4">
+                <dt className="text-[#5a606b]">Models Disk Free</dt>
+                <dd className="font-mono text-right text-[#16181d]">
+                  {formatBytes(info.disk.free_bytes)} / {formatBytes(info.disk.total_bytes)}
+                </dd>
+              </div>
+            </dl>
+          ) : (
+            <p className="mt-3 text-sm text-[#5a606b]">Loading host hardware information...</p>
+          )}
+        </article>
+
+        <article className="rounded border border-[#e2dfd7] bg-white p-5">
+          <h2 className="text-sm font-semibold text-[#16181d]">Phase 0 Foundation Status</h2>
+          <p className="mt-2 text-sm text-[#5a606b]">
+            Chassis is running locally with persistent SQLite metadata and validated YAML
+            configuration. Next milestones build runtime supervision and unified routing on top of
+            this foundation:
+          </p>
+          <ul className="mt-4 space-y-2 text-sm text-[#2d323b]">
+            <li className="flex items-center justify-between border-b border-[#f0ede6] pb-1.5">
+              <span>Phase 1: llama.cpp adapter & GGUF import</span>
+              <span className="font-mono text-xs text-[#666d78]">Next</span>
+            </li>
+            <li className="flex items-center justify-between border-b border-[#f0ede6] pb-1.5">
+              <span>Phase 2: OpenAI-compatible gateway (:4000/v1)</span>
+              <span className="font-mono text-xs text-[#666d78]">Planned</span>
+            </li>
+            <li className="flex items-center justify-between">
+              <span>Phase 3: Ollama adapter & multi-runtime aliases</span>
+              <span className="font-mono text-xs text-[#666d78]">Planned</span>
+            </li>
+          </ul>
+        </article>
+      </section>
+    </div>
+  );
+}
