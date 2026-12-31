@@ -7,6 +7,7 @@ const mockMetrics = {
   uptime_seconds: 125,
   summary: {
     window_size: 200,
+    active_requests: 1,
     total_requests: 3,
     success_count: 2,
     error_count: 1,
@@ -94,6 +95,7 @@ describe("MonitoringPage", () => {
       expect(screen.getAllByText("52.4 tok/s").length).toBeGreaterThanOrEqual(1);
     });
     expect(screen.getByText("33.3%")).toBeInTheDocument();
+    expect(screen.getByText(/1 in flight/)).toBeInTheDocument();
     expect(screen.getAllByText("colab-qwen").length).toBeGreaterThanOrEqual(2);
     expect(screen.queryByText("NVIDIA GeForce GTX 1650")).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Show local resources" }));

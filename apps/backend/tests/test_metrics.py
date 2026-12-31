@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
+
 from fastapi.testclient import TestClient
 
 from app.core.config import ChassisConfig
+from app.gateway.app import _next_line_or_disconnect
 from app.gateway.base import GatewayMetricsBuffer, GatewayRequestRecord
 from app.main import create_app
 
@@ -112,3 +115,38 @@ def test_system_metrics_endpoint_returns_aggregates_and_host(test_config: Chassi
         assert body["requests"][0]["request_id"] == "req_api_1"
         assert body["host"]["memory_total_bytes"] > 0
         assert body["privacy"] == {"prompts_stored": False, "local_only": True}
+
+
+def test_active_requests_counter_never_goes_negative() -> None:
+    buf = GatewayMetricsBuffer()
+    assert buf.summary()["active_requests"] == 0
+    buf.begin_request()
+    buf.begin_request()
+    assert buf.summary()["active_requests"] == 2
+    buf.end_request()
+    assert buf.active_requests == 1
+    buf.end_request()
+    buf.end_request()
+    assert buf.active_requests == 0
+
+
+def test_next_line_or_disconnect_cancels_stalled_stream() -> None:
+    class _FakeRequest:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        async def is_disconnected(self) -> bool:
+            self.calls += 1
+            return self.calls >= 3
+
+    async def _stalled_lines():
+        await asyncio.sleep(30.0)
+        yield "data: never\n"
+
+    async def _run() -> tuple[str | None, bool, bool]:
+        return await _next_line_or_disconnect(_stalled_lines(), _FakeRequest())
+
+    line, eof, disconnected = asyncio.run(_run())
+    assert line is None
+    assert eof is False
+    assert disconnected is True

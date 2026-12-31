@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import time
@@ -32,6 +33,45 @@ from app.services.runtime_service import RuntimeManager
 from app.services.system_service import check_database_health
 
 logger = logging.getLogger("chassis.gateway")
+
+
+async def _wait_for_disconnect(request: Request, interval_s: float = 0.25) -> None:
+    while not await request.is_disconnected():
+        await asyncio.sleep(interval_s)
+
+
+async def _next_line_or_disconnect(
+    line_iter: AsyncIterator[str],
+    request: Request,
+) -> tuple[str | None, bool, bool]:
+    """Return (line, eof, disconnected) without blocking indefinitely on stalled streams."""
+    if await request.is_disconnected():
+        return None, False, True
+
+    line_task = asyncio.create_task(line_iter.__anext__())
+    disc_task = asyncio.create_task(_wait_for_disconnect(request))
+    try:
+        done, pending = await asyncio.wait(
+            {line_task, disc_task},
+            return_when=asyncio.FIRST_COMPLETED,
+        )
+        for task in pending:
+            task.cancel()
+        if pending:
+            await asyncio.gather(*pending, return_exceptions=True)
+
+        if disc_task in done and line_task not in done:
+            return None, False, True
+
+        try:
+            return line_task.result(), False, False
+        except StopAsyncIteration:
+            return None, True, False
+    except asyncio.CancelledError:
+        for task in (line_task, disc_task):
+            task.cancel()
+        await asyncio.gather(line_task, disc_task, return_exceptions=True)
+        raise
 
 
 class LocalHttpGateway(InferenceGateway):
@@ -340,68 +380,75 @@ def create_gateway_app(
         )
 
         if not is_stream:
+            metrics.begin_request()
             try:
-                async with httpx.AsyncClient(timeout=120.0) as client:
-                    upstream_res = await client.post(
-                        upstream_url,
-                        json=sanitized,
-                        headers=upstream_headers,
+                try:
+                    async with httpx.AsyncClient(timeout=120.0) as client:
+                        upstream_res = await client.post(
+                            upstream_url,
+                            json=sanitized,
+                            headers=upstream_headers,
+                        )
+                except httpx.TimeoutException:
+                    record_metric(504, target.backend_type, "backend_timeout")
+                    return _error_response(
+                        504,
+                        "Inference backend timed out.",
+                        "backend_timeout",
+                        request_id,
+                        error_type="api_error",
                     )
-            except httpx.TimeoutException:
-                record_metric(504, target.backend_type, "backend_timeout")
-                return _error_response(
-                    504,
-                    "Inference backend timed out.",
-                    "backend_timeout",
-                    request_id,
-                    error_type="api_error",
-                )
-            except httpx.RequestError:
-                record_metric(503, target.backend_type, "runtime_unavailable")
-                return _error_response(
-                    503,
-                    "Inference backend is unreachable.",
-                    "runtime_unavailable",
-                    request_id,
-                    error_type="api_error",
-                )
+                except httpx.RequestError:
+                    record_metric(503, target.backend_type, "runtime_unavailable")
+                    return _error_response(
+                        503,
+                        "Inference backend is unreachable.",
+                        "runtime_unavailable",
+                        request_id,
+                        error_type="api_error",
+                    )
 
-            if upstream_res.status_code >= 400:
-                record_metric(upstream_res.status_code, target.backend_type, "backend_error")
-                return _translate_upstream_error(
-                    upstream_res.status_code,
-                    upstream_res.content,
-                    request_id,
+                if upstream_res.status_code >= 400:
+                    record_metric(upstream_res.status_code, target.backend_type, "backend_error")
+                    return _translate_upstream_error(
+                        upstream_res.status_code,
+                        upstream_res.content,
+                        request_id,
+                    )
+
+                try:
+                    body = upstream_res.json()
+                except ValueError:
+                    record_metric(502, target.backend_type, "invalid_backend_response")
+                    return _error_response(
+                        502,
+                        "Inference backend returned invalid JSON.",
+                        "invalid_backend_response",
+                        request_id,
+                        error_type="api_error",
+                    )
+
+                p_toks: int | None = None
+                c_toks: int | None = None
+                tps: float | None = None
+                if isinstance(body, dict):
+                    body["model"] = target.alias
+                    elapsed_ms_now = (time.monotonic() - started_mono) * 1000
+                    p_toks, c_toks, tps = _extract_usage_and_tps(body, elapsed_ms_now)
+                record_metric(
+                    200,
+                    target.backend_type,
+                    prompt_tokens=p_toks,
+                    completion_tokens=c_toks,
+                    tokens_per_second=tps,
                 )
-
-            try:
-                body = upstream_res.json()
-            except ValueError:
-                record_metric(502, target.backend_type, "invalid_backend_response")
-                return _error_response(
-                    502,
-                    "Inference backend returned invalid JSON.",
-                    "invalid_backend_response",
-                    request_id,
-                    error_type="api_error",
+                return JSONResponse(
+                    status_code=200, content=body, headers={"X-Request-ID": request_id}
                 )
+            finally:
+                metrics.end_request()
 
-            p_toks: int | None = None
-            c_toks: int | None = None
-            tps: float | None = None
-            if isinstance(body, dict):
-                body["model"] = target.alias
-                elapsed_ms_now = (time.monotonic() - started_mono) * 1000
-                p_toks, c_toks, tps = _extract_usage_and_tps(body, elapsed_ms_now)
-            record_metric(
-                200,
-                target.backend_type,
-                prompt_tokens=p_toks,
-                completion_tokens=c_toks,
-                tokens_per_second=tps,
-            )
-            return JSONResponse(status_code=200, content=body, headers={"X-Request-ID": request_id})
-
+        metrics.begin_request()
         client = httpx.AsyncClient(timeout=180.0)
         try:
             upstream_cm = client.stream(
@@ -413,6 +460,7 @@ def create_gateway_app(
             upstream_stream = await upstream_cm.__aenter__()
         except httpx.TimeoutException:
             await client.aclose()
+            metrics.end_request()
             record_metric(504, target.backend_type, "backend_timeout")
             return _error_response(
                 504,
@@ -423,6 +471,7 @@ def create_gateway_app(
             )
         except httpx.RequestError:
             await client.aclose()
+            metrics.end_request()
             record_metric(503, target.backend_type, "runtime_unavailable")
             return _error_response(
                 503,
@@ -437,6 +486,7 @@ def create_gateway_app(
             status_code = upstream_stream.status_code
             await upstream_cm.__aexit__(None, None, None)
             await client.aclose()
+            metrics.end_request()
             record_metric(status_code, target.backend_type, "backend_error")
             return _translate_upstream_error(status_code, raw_err, request_id)
 
@@ -448,11 +498,15 @@ def create_gateway_app(
             stream_prompt_tokens: int | None = None
             stream_completion_tokens: int | None = None
             stream_tps: float | None = None
+            line_iter = upstream_stream.aiter_lines()
             try:
-                async for line in upstream_stream.aiter_lines():
-                    if await request.is_disconnected():
+                while True:
+                    line, eof, client_gone = await _next_line_or_disconnect(line_iter, request)
+                    if client_gone:
                         disconnected = True
                         stream_err = "client_disconnected"
+                        break
+                    if eof or line is None:
                         break
                     if not line:
                         continue
@@ -515,6 +569,7 @@ def create_gateway_app(
             finally:
                 await upstream_cm.__aexit__(None, None, None)
                 await client.aclose()
+                metrics.end_request()
                 status_recorded = 499 if disconnected else (200 if stream_err is None else 502)
                 record_metric(
                     status_recorded,

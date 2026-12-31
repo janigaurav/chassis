@@ -229,6 +229,7 @@ export interface SystemMetrics {
   uptime_seconds: number;
   summary: {
     window_size: number | null;
+    active_requests?: number;
     total_requests: number;
     success_count: number;
     error_count: number;

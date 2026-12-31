@@ -49,6 +49,20 @@ class GatewayMetricsBuffer:
     def __init__(self, maxlen: int = 200) -> None:
         self._lock = Lock()
         self._records: deque[GatewayRequestRecord] = deque(maxlen=maxlen)
+        self._active_requests = 0
+
+    def begin_request(self) -> None:
+        with self._lock:
+            self._active_requests += 1
+
+    def end_request(self) -> None:
+        with self._lock:
+            self._active_requests = max(0, self._active_requests - 1)
+
+    @property
+    def active_requests(self) -> int:
+        with self._lock:
+            return self._active_requests
 
     def record(self, item: GatewayRequestRecord) -> None:
         with self._lock:
@@ -61,6 +75,7 @@ class GatewayMetricsBuffer:
     def summary(self) -> dict[str, Any]:
         with self._lock:
             items = list(self._records)
+            in_flight = self._active_requests
 
         total = len(items)
         cancelled = sum(1 for item in items if item.status_code == 499)
@@ -116,6 +131,7 @@ class GatewayMetricsBuffer:
 
         return {
             "window_size": self._records.maxlen,
+            "active_requests": in_flight,
             "total_requests": total,
             "success_count": successes,
             "error_count": errors,

@@ -181,7 +181,8 @@ export function MonitoringPage() {
                 {summary.total_requests}
               </p>
               <p className="mt-1 text-xs text-[#5a606b]">
-                {summary.success_count} ok | {summary.error_count} errors
+                {summary.active_requests ?? 0} in flight | {summary.success_count} ok |{" "}
+                {summary.error_count} errors
                 {summary.cancelled_count > 0 ? ` | ${summary.cancelled_count} cancelled` : ""}
               </p>
             </article>
