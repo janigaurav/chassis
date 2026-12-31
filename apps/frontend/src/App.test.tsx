@@ -208,6 +208,7 @@ describe("App", () => {
     await waitFor(() => {
       expect(screen.getByText("llama.cpp Installation")).toBeInTheDocument();
     });
+    expect(screen.getByRole("button", { name: "Start llama-server" })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: /Settings/i }));
     await waitFor(() => {
@@ -225,6 +226,74 @@ describe("App", () => {
       "/api/v1/settings",
       expect.objectContaining({ method: "PUT" }),
     );
+  });
+
+  it("shows running restart state when selected model is already active", async () => {
+    const activeRuntimes = {
+      runtimes: [
+        {
+          ...mockRuntimes.runtimes[0],
+          active_instance: {
+            id: "inst-1",
+            runtime_id: "rt-1",
+            model_id: "model-1",
+            model_name: "Qwen3-4B-Q4_K_M",
+            pid: 1234,
+            port: 8081,
+            endpoint: "http://127.0.0.1:8081",
+            status: "ready",
+            config: {},
+            started_at: "2026-12-31T00:00:00Z",
+            last_health_check: "2026-12-31T00:00:01Z",
+            last_error: null,
+            log_path: null,
+          },
+        },
+      ],
+    };
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url === "/api/v1/system/health") {
+        return new Response(JSON.stringify(mockHealth), { status: 200 });
+      }
+      if (url === "/api/v1/system/info") {
+        return new Response(JSON.stringify(mockInfo), { status: 200 });
+      }
+      if (url === "/api/v1/models") {
+        return new Response(JSON.stringify(mockModels), { status: 200 });
+      }
+      if (url === "/api/v1/models/presets") {
+        return new Response(JSON.stringify({ presets: [] }), { status: 200 });
+      }
+      if (url === "/api/v1/runtimes") {
+        return new Response(JSON.stringify(activeRuntimes), { status: 200 });
+      }
+      if (url === "/api/v1/aliases") {
+        return new Response(JSON.stringify(mockAliases), { status: 200 });
+      }
+      if (url.startsWith("/api/v1/settings/api-key")) {
+        return new Response(JSON.stringify(mockKeyMasked), { status: 200 });
+      }
+      if (url.startsWith("/api/v1/system/requests")) {
+        return new Response(JSON.stringify({ requests: [] }), { status: 200 });
+      }
+      if (url === "/api/v1/settings") {
+        return new Response(JSON.stringify(mockSettings), { status: 200 });
+      }
+      return new Response("Not found", { status: 404 });
+    });
+
+    render(<App />);
+    await waitFor(() => {
+      expect(screen.getByText("Ready")).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByRole("button", { name: /^Runtimes$/i }));
+    await waitFor(() => {
+      expect(
+        screen.getByRole("button", { name: "Running (Restart with settings)" }),
+      ).toBeInTheDocument();
+    });
   });
 
   it("displays offline alert when backend is unreachable", async () => {

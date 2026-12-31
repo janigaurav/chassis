@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
   detectRuntimes,
   restartRuntime,
@@ -64,11 +64,14 @@ export function RuntimesPage({
 
   const modelPresets = presets.filter((p) => p.model_id === selectedModelId);
 
+  const lastAppliedModelIdRef = useRef<string>("");
+
   useEffect(() => {
     const model = models.find((m) => m.id === selectedModelId);
-    if (!model) {
+    if (!model || lastAppliedModelIdRef.current === selectedModelId) {
       return;
     }
+    lastAppliedModelIdRef.current = selectedModelId;
     const matching = presets.filter((p) => p.model_id === model.id);
     const defaultPreset = model.profile?.preset_name ?? matching[0]?.name ?? "";
     setSelectedPresetName(defaultPreset);
@@ -84,6 +87,29 @@ export function RuntimesPage({
   }
 
   const active = llama?.active_instance ?? null;
+  const isSameModelActive = Boolean(active && active.model_id === selectedModelId);
+  const isTransitioning = Boolean(
+    active && (active.status === "starting" || active.status === "loading"),
+  );
+
+  function getLaunchButtonLabel(): string {
+    if (busy) {
+      return active ? "Switching..." : "Starting...";
+    }
+    if (isSameModelActive && active) {
+      if (active.status === "starting") {
+        return "Model starting...";
+      }
+      if (active.status === "loading") {
+        return "Model loading...";
+      }
+      return "Running (Restart with settings)";
+    }
+    if (active) {
+      return "Switch model (stops active)";
+    }
+    return "Start llama-server";
+  }
 
   useEffect(() => {
     if (!active || !llama) {
@@ -520,14 +546,22 @@ export function RuntimesPage({
               Save form values as default profile for this model
             </label>
 
-            <div>
+            <div className="space-y-2">
               <button
                 type="submit"
-                disabled={busy || !llama.available || models.length === 0}
+                disabled={
+                  busy || !llama.available || models.length === 0 || (isSameModelActive && isTransitioning)
+                }
                 className="rounded bg-[#0f766e] px-4 py-2 text-sm font-medium text-white hover:bg-[#0d625b] disabled:opacity-50"
               >
-                {busy ? "Starting..." : "Start llama-server"}
+                {getLaunchButtonLabel()}
               </button>
+              {active ? (
+                <p className="text-xs text-[#5a606b]">
+                  Only one llama-server runs at a time. Starting a different model stops the active
+                  instance first.
+                </p>
+              ) : null}
             </div>
           </form>
         </div>
