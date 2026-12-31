@@ -119,6 +119,22 @@ class FakeOpenAIServer:
                     self.wfile.write(b"data: [DONE]\n\n")
                     self.wfile.flush()
                     return
+                reasoning_only = any(
+                    isinstance(msg, dict) and msg.get("content") == "trigger-reasoning-only"
+                    for msg in messages
+                )
+                message = (
+                    {
+                        "role": "assistant",
+                        "content": "",
+                        "reasoning_content": "reasoned reply",
+                    }
+                    if reasoning_only
+                    else {
+                        "role": "assistant",
+                        "content": f"remote reply from {model}",
+                    }
+                )
                 self._send_json(
                     200,
                     {
@@ -128,10 +144,7 @@ class FakeOpenAIServer:
                         "choices": [
                             {
                                 "index": 0,
-                                "message": {
-                                    "role": "assistant",
-                                    "content": f"remote reply from {model}",
-                                },
+                                "message": message,
                                 "finish_reason": "stop",
                             }
                         ],
@@ -286,6 +299,15 @@ def test_remote_runtime_registration_lifecycle_and_secret_handling(
         assert last_post["path"] == "/v1/chat/completions"
         assert last_post["authorization"] == f"Bearer {REMOTE_SECRET}"
         assert last_post["body"]["model"] == "remote-model"
+        assert last_post["body"]["chat_template_kwargs"] == {"enable_thinking": False}
+
+        # Thinking models can return only reasoning_content on a short probe.
+        reasoning_probe = client.post(
+            f"/api/v1/runtimes/{rt_id}/test-completion",
+            json={"prompt": "trigger-reasoning-only", "max_tokens": 64},
+        )
+        assert reasoning_probe.status_code == 200
+        assert reasoning_probe.json()["content"] == "reasoned reply"
 
         stopped = client.post(f"/api/v1/runtimes/{rt_id}/stop", json={"instance_id": inst_id})
         assert stopped.status_code == 200

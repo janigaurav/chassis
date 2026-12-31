@@ -1098,6 +1098,9 @@ class RuntimeManager:
             "max_tokens": max_tokens,
             "temperature": 0.2,
             "stream": False,
+            # Thinking models (for example Qwen3.5) otherwise spend the whole
+            # probe token budget on reasoning_content and return empty content.
+            "chat_template_kwargs": {"enable_thinking": False},
         }
         remote_model_name = (instance.config_json or {}).get("remote_model_name")
         if runtime_type == REMOTE_RUNTIME_TYPE:
@@ -1123,7 +1126,9 @@ class RuntimeManager:
         content = ""
         if choices:
             message = choices[0].get("message") or {}
-            content = message.get("content") or ""
+            content = (message.get("content") or "").strip()
+            if not content:
+                content = (message.get("reasoning_content") or "").strip()
         return {
             "instance_id": instance.id,
             "model_id": instance.model_id,
