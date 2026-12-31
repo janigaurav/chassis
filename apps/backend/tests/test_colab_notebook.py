@@ -78,6 +78,14 @@ def test_generate_colab_notebook_for_hf_repo(test_config: ChassisConfig) -> None
         assert "/usr/local/nvidia/bin/nvidia-smi" in script
         assert "PyTorch CUDA" in script
         assert "Disconnect and delete runtime" in script
+        assert "require glibc 2.38+" in script
+        assert "Skipping prebuilt llama.cpp" in script
+        assert "binary_runs" in script
+        assert "CMAKE_CUDA_ARCHITECTURES" in script
+        assert "detect_cuda_arch" in script
+        assert "log_tail" in script
+        assert "(last lines)" in script
+        assert "llama.cpp source build failed" in script
         assert "Qwen3-4B-GGUF-Q4_K_M" in "".join(notebook["cells"][0]["source"])
         assert "idle timeout disabled" in "".join(notebook["cells"][0]["source"])
 

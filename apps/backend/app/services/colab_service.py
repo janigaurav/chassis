@@ -182,6 +182,7 @@ def _script_template() -> str:
 # opens a Cloudflare Quick Tunnel, checks the public endpoint, and keeps serving.
 import json
 import os
+import platform
 import re
 import shutil
 import subprocess
@@ -207,6 +208,16 @@ def log(message):
     print(f"[chassis-colab] {message}", flush=True)
 
 
+def log_tail(path, lines=40):
+    try:
+        text = Path(path).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+    if not text.strip():
+        return ""
+    return "\n".join(text.splitlines()[-lines:])
+
+
 def run_checked(args, **kwargs):
     log("$ " + " ".join(str(arg) for arg in args))
     return subprocess.run(args, check=True, **kwargs)
@@ -221,17 +232,102 @@ def http_json(url, api_key=None, timeout=10):
         return response.status, json.loads(response.read().decode("utf-8"))
 
 
-def check_gpu():
+def find_nvidia_smi():
     candidates = [
         shutil.which("nvidia-smi"),
         "/usr/local/nvidia/bin/nvidia-smi",
         "/usr/bin/nvidia-smi",
         "/usr/local/bin/nvidia-smi",
     ]
-    smi = next(
+    return next((str(path) for path in candidates if path and Path(path).is_file()), None)
+
+
+def detect_cuda_arch():
+    smi = find_nvidia_smi()
+    if smi:
+        try:
+            output = subprocess.check_output(
+                [smi, "--query-gpu=compute_cap", "--format=csv,noheader"],
+                text=True,
+                timeout=15,
+            ).strip().splitlines()
+            if output:
+                major, minor = output[0].strip().split(".")
+                return f"{int(major)}{int(minor)}"
+        except Exception:
+            pass
+    try:
+        import torch
+
+        if torch.cuda.is_available():
+            major, minor = torch.cuda.get_device_capability(0)
+            return f"{int(major)}{int(minor)}"
+    except Exception:
+        pass
+    return None
+
+
+def find_nvcc():
+    candidates = [shutil.which("nvcc")]
+    candidates.extend(
+        str(path)
+        for path in (
+            Path("/usr/local/cuda/bin/nvcc"),
+            *sorted(Path("/usr/local").glob("cuda-*/bin/nvcc")),
+            Path("/usr/bin/nvcc"),
+        )
+    )
+    return next(
         (str(path) for path in candidates if path and Path(path).is_file()),
         None,
     )
+
+
+def host_glibc_version():
+    try:
+        _, version = platform.libc_ver()
+        match = re.match(r"(\d+)\.(\d+)", version or "")
+        if match:
+            return (int(match.group(1)), int(match.group(2)))
+    except Exception:
+        pass
+    try:
+        output = subprocess.check_output(
+            ["ldd", "--version"],
+            stderr=subprocess.STDOUT,
+            text=True,
+            timeout=10,
+        )
+        match = re.search(r"(\d+)\.(\d+)", output)
+        if match:
+            return (int(match.group(1)), int(match.group(2)))
+    except Exception:
+        pass
+    return None
+
+
+def binary_runs(server, env):
+    try:
+        result = subprocess.run(
+            [str(server), "--version"],
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            timeout=60,
+        )
+    except Exception as exc:
+        log(f"Prebuilt llama-server failed to run: {exc}")
+        return False
+    if result.returncode != 0:
+        tail = "\n".join((result.stdout or "").splitlines()[-10:])
+        log(f"Prebuilt llama-server failed to run (code {result.returncode}): {tail}")
+        return False
+    return True
+
+
+def check_gpu():
+    smi = find_nvidia_smi()
     if smi:
         try:
             output = subprocess.check_output(
@@ -300,8 +396,21 @@ def install_llama_server():
         log(f"Using llama-server from PATH: {existing}")
         return existing, os.environ.copy()
 
-    # Prefer a prebuilt Linux CUDA 12.x release; fall back to building from source.
+    latest_tag = None
+    glibc_version = host_glibc_version()
+    prebuilt_block_reason = None
+    if glibc_version is not None and glibc_version < (2, 38):
+        prebuilt_block_reason = (
+            f"this host has glibc {glibc_version[0]}.{glibc_version[1]}, but the official "
+            "Ubuntu 24.04 llama.cpp CUDA binaries require glibc 2.38+"
+        )
+
+    # Prefer a prebuilt Linux CUDA 12.x release when this host's glibc supports it;
+    # otherwise (for example Ubuntu 22.04 on Colab) build from source.
     try:
+        if prebuilt_block_reason:
+            log(f"Skipping prebuilt llama.cpp: {prebuilt_block_reason}.")
+            raise RuntimeError(prebuilt_block_reason)
         request = urllib.request.Request(
             "https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=10",
             headers={
@@ -326,6 +435,7 @@ def install_llama_server():
             )
             if not main_name:
                 continue
+            latest_tag = release.get("tag_name")
             cudart_name = next(
                 (
                     name
@@ -337,7 +447,7 @@ def install_llama_server():
             if LLAMA_DIR.exists():
                 shutil.rmtree(LLAMA_DIR)
             LLAMA_DIR.mkdir(parents=True, exist_ok=True)
-            log(f"Downloading prebuilt llama.cpp {release.get('tag_name')} ({main_name})")
+            log(f"Downloading prebuilt llama.cpp {latest_tag} ({main_name})")
             for asset_name in [main_name] + ([cudart_name] if cudart_name else []):
                 archive = download_file(assets[asset_name], WORK_DIR / asset_name)
                 extract_tar(archive, LLAMA_DIR)
@@ -351,51 +461,105 @@ def install_llama_server():
                 existing_path = env.get("LD_LIBRARY_PATH", "")
                 library_path = lib_dirs + ([existing_path] if existing_path else [])
                 env["LD_LIBRARY_PATH"] = ":".join(library_path)
-            log(f"Using prebuilt llama-server: {server}")
-            return str(server), env
+            if binary_runs(server, env):
+                log(f"Using prebuilt llama-server: {server}")
+                return str(server), env
+            raise RuntimeError("prebuilt llama-server failed to start on this host")
     except Exception as exc:
         log(f"Prebuilt llama.cpp unavailable ({exc}); building from source...")
 
-    source_dir = WORK_DIR / "llama.cpp-src"
-    if source_dir.exists():
-        shutil.rmtree(source_dir)
-    run_checked(
-        ["git", "clone", "--depth", "1", "https://github.com/ggml-org/llama.cpp", str(source_dir)]
-    )
-    env = os.environ.copy()
-    env["PATH"] = "/usr/local/cuda/bin:" + env.get("PATH", "")
-    if not shutil.which("nvcc", path=env["PATH"]):
-        raise RuntimeError(
-            "A CUDA compiler (nvcc) was not found. Select a GPU runtime with CUDA support."
+    if latest_tag:
+        source_url = (
+            f"https://github.com/ggml-org/llama.cpp/archive/refs/tags/{latest_tag}.tar.gz"
         )
+    else:
+        source_url = (
+            "https://github.com/ggml-org/llama.cpp/archive/refs/heads/master.tar.gz"
+        )
+    log(f"Downloading llama.cpp source ({source_url})...")
+    archive = download_file(source_url, WORK_DIR / "llama.cpp-src.tar.gz")
+    extract_root = WORK_DIR / "llama.cpp-extract"
+    if extract_root.exists():
+        shutil.rmtree(extract_root)
+    extract_root.mkdir(parents=True, exist_ok=True)
+    extract_tar(archive, extract_root)
+    source_dirs = [
+        path.parent
+        for path in extract_root.rglob("CMakeLists.txt")
+        if (path.parent / "ggml").is_dir()
+    ]
+    if not source_dirs:
+        raise RuntimeError("Could not locate the extracted llama.cpp source tree.")
+    source_dir = source_dirs[0]
+
+    cmake = shutil.which("cmake")
+    if not cmake:
+        log("cmake not found; installing cmake via pip...")
+        run_checked([sys.executable, "-m", "pip", "install", "-q", "cmake"])
+        os.environ["PATH"] = (
+            str(Path(sys.executable).parent) + os.pathsep + os.environ.get("PATH", "")
+        )
+        cmake = shutil.which("cmake")
+    if not cmake:
+        raise RuntimeError("cmake is required to build llama.cpp but was not found.")
+
+    nvcc = find_nvcc()
+    if not nvcc:
+        raise RuntimeError(
+            "No CUDA compiler (nvcc) was found, so llama.cpp cannot be compiled from source "
+            "on this runtime. Use a Colab GPU runtime with the CUDA toolkit (for example "
+            "T4 GPU) and rerun the cell."
+        )
+    env = os.environ.copy()
+    env["PATH"] = str(Path(nvcc).parent) + os.pathsep + env.get("PATH", "")
+    env.setdefault("CUDACXX", nvcc)
     build_dir = source_dir / "build"
-    run_checked(
-        [
-            "cmake",
-            "-S",
-            str(source_dir),
-            "-B",
-            str(build_dir),
-            "-DGGML_CUDA=ON",
-            "-DCMAKE_BUILD_TYPE=Release",
-        ],
-        env=env,
-    )
-    run_checked(
-        [
-            "cmake",
-            "--build",
-            str(build_dir),
-            "--target",
-            "llama-server",
-            "-j",
-            str(os.cpu_count() or 4),
-        ],
-        env=env,
-    )
+    configure = [
+        cmake,
+        "-S",
+        str(source_dir),
+        "-B",
+        str(build_dir),
+        "-DGGML_CUDA=ON",
+        "-DCMAKE_BUILD_TYPE=Release",
+        "-DLLAMA_CURL=OFF",
+        "-DLLAMA_BUILD_TESTS=OFF",
+        "-DLLAMA_BUILD_EXAMPLES=OFF",
+    ]
+    cuda_arch = detect_cuda_arch()
+    if cuda_arch:
+        configure.append(f"-DCMAKE_CUDA_ARCHITECTURES={cuda_arch}")
+        log(
+            f"Building llama.cpp from source with CUDA sm_{cuda_arch} "
+            "(this can take several minutes on Colab)..."
+        )
+    else:
+        log("Building llama.cpp from source with CUDA (this can take several minutes)...")
+    try:
+        run_checked(configure, env=env)
+        run_checked(
+            [
+                cmake,
+                "--build",
+                str(build_dir),
+                "--target",
+                "llama-server",
+                "-j",
+                str(os.cpu_count() or 2),
+            ],
+            env=env,
+        )
+    except subprocess.CalledProcessError as exc:
+        raise RuntimeError(
+            f"llama.cpp source build failed (exit code {exc.returncode}). "
+            "See the build output above for details."
+        ) from exc
     server = build_dir / "bin" / "llama-server"
     if not server.exists():
-        server = next(build_dir.rglob("llama-server"))
+        server = next(build_dir.rglob("llama-server"), None)
+    if server is None or not server.exists():
+        raise RuntimeError("llama.cpp source build did not produce llama-server.")
+    log(f"Built llama-server: {server}")
     return str(server), env
 
 
@@ -500,9 +664,12 @@ def wait_for_local_server(port, api_key, process, timeout=600):
     url = f"http://127.0.0.1:{port}/v1/models"
     while time.time() < deadline:
         if process.poll() is not None:
+            log_path = LOG_DIR / "llama-server.log"
+            tail = log_tail(log_path)
             raise RuntimeError(
                 f"llama-server exited early with code {process.returncode}. "
-                f"See {LOG_DIR / 'llama-server.log'}"
+                f"See {log_path}"
+                + (f"\n--- {log_path.name} (last lines) ---\n{tail}" if tail else "")
             )
         try:
             status, _ = http_json(url, api_key=api_key, timeout=5)
@@ -693,9 +860,11 @@ def main():
         while True:
             time.sleep(10)
             if server_process.poll() is not None:
+                tail = log_tail(server_log)
                 raise RuntimeError(
                     f"llama-server exited with code {server_process.returncode}. "
                     f"See {server_log}"
+                    + (f"\n--- {server_log.name} (last lines) ---\n{tail}" if tail else "")
                 )
             if tunnel_process.poll() is not None:
                 raise RuntimeError(
@@ -802,6 +971,13 @@ def _build_markdown_cells(
         "\n",
         "### Troubleshooting\n",
         "- If the cell says no GPU is available, switch the runtime to a GPU and rerun.\n",
+        "- Official `llama.cpp` Linux CUDA binaries require glibc 2.38+ (Ubuntu 24.04), "
+        "while Colab runs Ubuntu 22.04. On incompatible hosts the cell automatically "
+        "compiles `llama.cpp` from source for the detected GPU architecture; the first run "
+        "takes several extra minutes and the build is reused while `/content` survives.\n",
+        "- If `llama-server` exits early, the cell prints the last lines of "
+        "`/content/chassis-colab/logs/llama-server.log`; full logs stay in "
+        "`/content/chassis-colab/logs/`.\n",
         "- If the tunnel URL does not respond from Chassis, rerun the cell; free Quick "
         "Tunnel hostnames can take a minute to become reachable.\n",
         "- If the Colab runtime disconnects, rerun the cell: it reuses the downloaded model "
