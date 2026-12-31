@@ -312,4 +312,62 @@ describe("App", () => {
     });
     expect(screen.getByText("Offline")).toBeInTheDocument();
   });
+
+  it("prefers a ready enabled alias in the OpenCode snippet on Integrations", async () => {
+    const mixedAliases = {
+      aliases: [
+        mockAliases.aliases[0],
+        {
+          ...mockAliases.aliases[0],
+          id: "alias-2",
+          alias: "colab-qwen",
+          runtime_type: "remote_openai",
+          runtime_status: "ready",
+          endpoint: "https://example.trycloudflare.com",
+          ready: true,
+        },
+      ],
+    };
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url === "/api/v1/system/health") {
+        return new Response(JSON.stringify(mockHealth), { status: 200 });
+      }
+      if (url === "/api/v1/system/info") {
+        return new Response(JSON.stringify(mockInfo), { status: 200 });
+      }
+      if (url === "/api/v1/models") {
+        return new Response(JSON.stringify(mockModels), { status: 200 });
+      }
+      if (url === "/api/v1/models/presets") {
+        return new Response(JSON.stringify({ presets: [] }), { status: 200 });
+      }
+      if (url === "/api/v1/runtimes") {
+        return new Response(JSON.stringify(mockRuntimes), { status: 200 });
+      }
+      if (url === "/api/v1/aliases") {
+        return new Response(JSON.stringify(mixedAliases), { status: 200 });
+      }
+      if (url.startsWith("/api/v1/settings/api-key")) {
+        return new Response(JSON.stringify(mockKeyMasked), { status: 200 });
+      }
+      if (url.startsWith("/api/v1/system/requests")) {
+        return new Response(JSON.stringify({ requests: [] }), { status: 200 });
+      }
+      if (url === "/api/v1/settings") {
+        return new Response(JSON.stringify(mockSettings), { status: 200 });
+      }
+      return new Response("Not found", { status: 404 });
+    });
+
+    render(<App />);
+    await waitFor(() => {
+      expect(screen.getByText("Ready")).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByRole("button", { name: /^API & Integrations$/i }));
+    await waitFor(() => {
+      expect(screen.getByText(/"model": "chassis\/colab-qwen"/)).toBeInTheDocument();
+    });
+  });
 });

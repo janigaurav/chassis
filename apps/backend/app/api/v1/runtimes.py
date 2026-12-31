@@ -70,7 +70,7 @@ class GenerateColabNotebookRequest(BaseModel):
     hf_token: str | None = Field(default=None, max_length=512)
     model_name: str | None = Field(default=None, max_length=128)
     ctx_size: int = Field(default=8192, ge=512, le=131072)
-    parallel: int = Field(default=1, ge=1, le=8)
+    parallel: int = Field(default=2, ge=1, le=8)
     max_session_minutes: int = Field(default=180, ge=0, le=720)
     idle_timeout_minutes: int = Field(default=60, ge=0, le=720)
 

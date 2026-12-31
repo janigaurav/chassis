@@ -34,7 +34,7 @@ Free Colab GPU hardware and model choice:
 - Faster/lighter option: **`unsloth/Qwen3.5-2B-GGUF` `Q4_K_M`** (~1.28 GB). Smaller models trade some quality for more speed; 8B-class models land around ~49 tok/s on T4.
 - The generated notebook warms up with two short completions and prints the measured speed as `CHASSIS_WARM_OUTPUT_TPS`, so you can verify throughput on your actual assigned GPU.
 
-The notebook supports an optional Hugging Face token for gated repositories, configurable context size and parallel slots, a max session auto-stop timer (default 180 minutes), and an idle auto-stop timer (default 60 minutes; `0` disables either timer).
+The notebook supports an optional Hugging Face token for gated repositories, configurable context size and parallel slots (default 2, so OpenCode's session-title and main turns do not block each other), a max session auto-stop timer (default 180 minutes), and an idle auto-stop timer (default 60 minutes; `0` disables either timer).
 
 Free Colab caveats: sessions can disconnect or be reclaimed without warning, GPU availability and hours are not guaranteed, and traffic passes through a public Cloudflare Quick Tunnel protected by the generated API key. Google's Colab FAQ prohibits remote-control (SSH/remote desktop) and web-service/file-hosting use on free managed runtimes without compute units, and notes those runtimes may be terminated without warning; use this only for personal interactive work, comply with Colab's terms, and stop the Colab cell when done. Chassis does not auto-provision or auto-stop Colab sessions.
 

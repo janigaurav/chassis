@@ -1053,7 +1053,7 @@ def build_colab_notebook(
     hf_token: str | None = None,
     model_name: str | None = None,
     ctx_size: int = 8192,
-    parallel: int = 1,
+    parallel: int = 2,
     max_session_minutes: int = 180,
     idle_timeout_minutes: int = 60,
 ) -> dict[str, Any]:

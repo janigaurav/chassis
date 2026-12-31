@@ -37,7 +37,11 @@ export function IntegrationsPage({
 
   const gatewayUrl = apiKeyInfo?.gateway_url ?? "http://127.0.0.1:4000/v1";
   const displayKey = revealedKey ?? "<YOUR_LOCAL_API_KEY>";
-  const primaryAlias = aliases[0]?.alias ?? "coding-fast";
+  const primaryAlias =
+    aliases.find((item) => item.enabled && item.ready)?.alias ??
+    aliases.find((item) => item.enabled)?.alias ??
+    aliases[0]?.alias ??
+    "coding-fast";
 
   async function handleCreateAlias(event: FormEvent) {
     event.preventDefault();

@@ -55,7 +55,7 @@ export function ColabNotebookSection({ onGenerated }: ColabNotebookSectionProps)
   const [hfToken, setHfToken] = useState("");
   const [modelName, setModelName] = useState("");
   const [ctxSize, setCtxSize] = useState("8192");
-  const [parallel, setParallel] = useState("1");
+  const [parallel, setParallel] = useState("2");
   const [maxSessionMinutes, setMaxSessionMinutes] = useState("180");
   const [idleTimeoutMinutes, setIdleTimeoutMinutes] = useState("60");
   const [busy, setBusy] = useState(false);
@@ -95,7 +95,7 @@ export function ColabNotebookSection({ onGenerated }: ColabNotebookSectionProps)
       const payload: GenerateColabNotebookPayload = {
         source_type: sourceType,
         ctx_size: Number.parseInt(ctxSize, 10) || 8192,
-        parallel: Number.parseInt(parallel, 10) || 1,
+        parallel: Number.parseInt(parallel, 10) || 2,
         max_session_minutes:
           maxSessionMinutes.trim() === ""
             ? 180

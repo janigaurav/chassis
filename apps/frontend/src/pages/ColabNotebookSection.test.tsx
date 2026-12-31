@@ -231,7 +231,7 @@ describe("ColabNotebookSection", () => {
       gguf_url: "https://example.com/demo.gguf",
       gguf_filename: "demo.gguf",
       ctx_size: 8192,
-      parallel: 1,
+      parallel: 2,
       max_session_minutes: 180,
       idle_timeout_minutes: 60,
     });
