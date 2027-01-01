@@ -42,6 +42,7 @@ class GatewaySettings(BaseModel):
     host: str = "127.0.0.1"
     port: int = Field(default=4000, ge=1, le=65535)
     api_key_required: bool = True
+    auto_activate_alias: bool = True
 
 
 class StorageSettings(BaseModel):

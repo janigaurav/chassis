@@ -192,7 +192,14 @@ def test_gateway_auth_aliases_and_streaming(
             assert alias_res.status_code == 201
             alias_id = alias_res.json()["alias"]["id"]
 
-            gateway_app = create_gateway_app(test_config, shared_app=control_app)
+            gw_cfg = test_config.model_copy(
+                update={
+                    "gateway": test_config.gateway.model_copy(
+                        update={"auto_activate_alias": False}
+                    )
+                }
+            )
+            gateway_app = create_gateway_app(gw_cfg, shared_app=control_app)
             with TestClient(gateway_app) as gw:
                 unauth = gw.get("/v1/models")
                 assert unauth.status_code == 401

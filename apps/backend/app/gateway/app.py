@@ -26,6 +26,7 @@ from app.gateway.sanitizer import GatewayRequestError, sanitize_chat_completion_
 from app.models.database import create_db_engine, create_session_factory, run_migrations
 from app.services.routing_service import (
     AliasResolutionError,
+    auto_activate_alias_if_possible,
     list_aliases,
     resolve_alias_target,
     resolve_fallback_target,
@@ -370,11 +371,24 @@ def create_gateway_app(
             )
         except AliasResolutionError as exc:
             if exc.status_code == 503:
-                fb_target = resolve_fallback_target(db, manager, requested_alias.strip())
-                if fb_target is not None:
-                    target = fb_target
+                resolved_target: Any = None
+                if config.gateway.auto_activate_alias:
+                    def _auto_activate_sync() -> Any:
+                        with request.app.state.session_factory() as act_db:
+                            return auto_activate_alias_if_possible(
+                                act_db,
+                                manager,
+                                requested_alias.strip(),
+                            )
+
+                    try:
+                        resolved_target = await asyncio.to_thread(_auto_activate_sync)
+                    except AliasResolutionError:
+                        resolved_target = None
+
+                if resolved_target is not None:
+                    target = resolved_target
                     target_backend = target.backend_type
-                    fallback_used = target.alias
                     try:
                         sanitized, _notes = sanitize_chat_completion_payload(
                             payload,
@@ -387,10 +401,27 @@ def create_gateway_app(
                             g_exc.status_code, g_exc.message, g_exc.code, request_id
                         )
                 else:
-                    record_metric(exc.status_code, target_backend, exc.code)
-                    return _error_response(
-                        exc.status_code, exc.message, exc.code, request_id, "api_error"
-                    )
+                    fb_target = resolve_fallback_target(db, manager, requested_alias.strip())
+                    if fb_target is not None:
+                        target = fb_target
+                        target_backend = target.backend_type
+                        fallback_used = target.alias
+                        try:
+                            sanitized, _notes = sanitize_chat_completion_payload(
+                                payload,
+                                backend_type=target.backend_type,
+                                target_model_name=target.model_name,
+                            )
+                        except GatewayRequestError as g_exc:
+                            record_metric(g_exc.status_code, target_backend, g_exc.code)
+                            return _error_response(
+                                g_exc.status_code, g_exc.message, g_exc.code, request_id
+                            )
+                    else:
+                        record_metric(exc.status_code, target_backend, exc.code)
+                        return _error_response(
+                            exc.status_code, exc.message, exc.code, request_id, "api_error"
+                        )
             else:
                 record_metric(exc.status_code, target_backend, exc.code)
                 err_type = "invalid_request_error" if exc.status_code == 404 else "api_error"

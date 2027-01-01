@@ -497,7 +497,7 @@ export function IntegrationsPage({
                       aria-label={`Fallback alias for ${item.alias}`}
                       value={item.fallback_alias ?? ""}
                       onChange={(e) => void handleFallbackChange(item.id, e.target.value)}
-                      className="rounded border border-[#d6d2c9] bg-white px-2 py-1.5 font-mono text-xs text-[#424852] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#0f766e]"
+                      className="w-44 truncate rounded border border-[#d6d2c9] bg-white px-2 py-1.5 font-mono text-xs text-[#424852] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#0f766e]"
                     >
                       <option value="">No fallback</option>
                       {aliases

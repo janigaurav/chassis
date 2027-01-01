@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 import time
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 from sqlalchemy import desc, select
@@ -580,3 +581,44 @@ def resolve_fallback_target(
         return resolve_alias_target(db, runtime_manager, fallback_name)
     except AliasResolutionError:
         return None
+
+
+def auto_activate_alias_if_possible(
+    db: Session,
+    runtime_manager: RuntimeManager,
+    requested_alias: str,
+) -> ResolvedAliasTarget | None:
+    """Auto-start a stopped local llama.cpp or Ollama alias target when eligible."""
+    row = db.execute(
+        select(ModelAlias).where(
+            ModelAlias.alias == requested_alias,
+            ModelAlias.enabled.is_(True),
+        )
+    ).scalar_one_or_none()
+    if row is None:
+        return None
+    model = db.get(Model, row.model_id)
+    if model is None:
+        return None
+
+    can_activate = False
+    if model.provider == "ollama":
+        ollama_rt = db.execute(
+            select(Runtime).where(Runtime.type == OLLAMA_RUNTIME_TYPE)
+        ).scalar_one_or_none()
+        can_activate = bool(
+            ollama_rt is not None and ollama_rt.status == RuntimeState.DISCOVERED.value
+        )
+    elif model.local_path and Path(model.local_path).is_file():
+        llama_rt = db.execute(
+            select(Runtime).where(Runtime.type == "llama.cpp")
+        ).scalar_one_or_none()
+        can_activate = bool(
+            llama_rt is not None and llama_rt.status == RuntimeState.DISCOVERED.value
+        )
+
+    if not can_activate:
+        return None
+
+    activate_alias(db, runtime_manager, row.id)
+    return resolve_alias_target(db, runtime_manager, requested_alias)

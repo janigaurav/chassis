@@ -399,3 +399,113 @@ def test_prestream_fallback_on_unreachable_and_no_midstream_replay(
                 assert backup.request_count == backup_calls_before_drop
             finally:
                 gw_mod.resolve_alias_target = orig_resolve
+
+
+def test_auto_activate_alias_on_gateway_request(
+    test_config: ChassisConfig,
+    tmp_path: Any,
+) -> None:
+    from pathlib import Path
+    from unittest.mock import MagicMock
+
+    from app.runtimes.base import RuntimeHealth, RuntimeInfo
+
+    gguf = Path(tmp_path) / "AutoModel-Q4_K_M.gguf"
+    gguf.write_bytes(b"GGUF\x03\x00\x00\x00demo")
+
+    with FakeBackend("auto") as backend:
+        control_app = create_app(test_config)
+        gateway_app = create_gateway_app(test_config, shared_app=control_app)
+        with TestClient(control_app) as ctrl, TestClient(gateway_app) as gw:
+            with control_app.state.session_factory() as db:
+                rt = db.execute(select(Runtime).where(Runtime.type == "llama.cpp")).scalar_one()
+                rt.status = RuntimeState.DISCOVERED.value
+                rt.executable_path = "C:\\llama-server.exe"
+                db.add(
+                    Model(
+                        id="m-auto",
+                        name="AutoModel-Q4_K_M",
+                        provider="local_filesystem",
+                        filename=gguf.name,
+                        local_path=str(gguf),
+                        format="GGUF",
+                        download_status="completed",
+                    )
+                )
+                db.commit()
+
+            mock_adapter = MagicMock()
+            mock_adapter.detect.return_value = RuntimeInfo(
+                name="llama.cpp",
+                type="llama.cpp",
+                available=True,
+                version="1.2.0",
+                executable_path="C:\\llama-server.exe",
+            )
+            handle = RuntimeInstanceHandle(
+                instance_id="inst-auto",
+                runtime_id=rt.id,
+                model_id="m-auto",
+                pid=4321,
+                port=backend.port,
+                host="127.0.0.1",
+                endpoint=backend.endpoint,
+                log_path=test_config.logs_dir / "auto.log",
+                command_args=[],
+                state=RuntimeState.READY,
+                started_at=datetime.now(UTC),
+            )
+            mock_adapter.start.side_effect = lambda cfg: RuntimeInstanceHandle(
+                instance_id=cfg.instance_id,
+                runtime_id=cfg.runtime_id,
+                model_id=cfg.model_id,
+                pid=4321,
+                port=backend.port,
+                host="127.0.0.1",
+                endpoint=backend.endpoint,
+                log_path=handle.log_path,
+                command_args=[],
+                state=RuntimeState.READY,
+                started_at=datetime.now(UTC),
+            )
+            mock_adapter.get_handle.side_effect = lambda iid: RuntimeInstanceHandle(
+                instance_id=iid,
+                runtime_id=rt.id,
+                model_id="m-auto",
+                pid=4321,
+                port=backend.port,
+                host="127.0.0.1",
+                endpoint=backend.endpoint,
+                log_path=handle.log_path,
+                command_args=[],
+                state=RuntimeState.READY,
+                started_at=datetime.now(UTC),
+            )
+            mock_adapter.health.return_value = RuntimeHealth(
+                state=RuntimeState.READY,
+                http_status=200,
+                detail="ready",
+                pid=4321,
+                port=backend.port,
+            )
+            control_app.state.runtime_manager.llama_cpp = mock_adapter
+
+            alias_res = ctrl.post(
+                "/api/v1/aliases",
+                json={"alias": "auto-coder", "model_id": "m-auto"},
+            )
+            assert alias_res.status_code == 201
+            assert alias_res.json()["alias"]["ready"] is False
+
+            key = ctrl.get("/api/v1/settings/api-key?reveal=true").json()["api_key"]
+            res = gw.post(
+                "/v1/chat/completions",
+                headers={"Authorization": f"Bearer {key}"},
+                json={"model": "auto-coder", "messages": [{"role": "user", "content": "hi"}]},
+            )
+            assert res.status_code == 200
+            assert res.json()["choices"][0]["message"]["content"] == "reply from auto"
+            assert mock_adapter.start.call_count == 1
+            aliases_after = ctrl.get("/api/v1/aliases").json()["aliases"]
+            auto_item = next(a for a in aliases_after if a["alias"] == "auto-coder")
+            assert auto_item["ready"] is True
