@@ -6,22 +6,34 @@ Chassis keeps its control plane (`http://127.0.0.1:8787`) and OpenAI-compatible 
 
 ## Quick Start
 
-**Prerequisites:** Python 3.12+ (`uv` recommended), Node.js 20+ and npm. Optional: `llama-server` (`llama.cpp`) for local inference.
+**Prerequisites:** Python 3.12+ (`uv` recommended), Node.js 20+ and npm. Optional: `llama-server` (`llama.cpp`) or Ollama for local inference.
 
-```bash
+Everything installs inside the repository folder (`.venv/` and `node_modules/`), with nothing installed globally:
+
+```powershell
+# Windows PowerShell
 git clone https://github.com/janigaurav/chassis.git
 cd chassis
+.\scripts\run.ps1
+```
 
-uv sync --directory apps/backend --extra dev
-npm --prefix apps/frontend install
-npm --prefix apps/frontend run build
-
-uv run --directory apps/backend chassis
+```bash
+# macOS / Linux
+git clone https://github.com/janigaurav/chassis.git
+cd chassis
+./scripts/run.sh
 ```
 
 Open `http://127.0.0.1:8787` in your browser. Press `Ctrl+C` to stop.
 
-*(On Windows PowerShell, use `npm.cmd` if script execution policy blocks `npm.ps1`.)*
+The launcher skips installs and rebuilds when nothing has changed. Pass `-Rebuild` (`--rebuild` on macOS/Linux) to force a clean sync and frontend build, or run the steps manually:
+
+```bash
+uv sync --directory apps/backend --extra dev
+npm --prefix apps/frontend install
+npm --prefix apps/frontend run build
+uv run --directory apps/backend chassis
+```
 
 ## Features
 
