@@ -486,6 +486,26 @@ export function ModelsPage({
                           <div className="divide-y divide-[#e2dfd7]">
                             {repoFiles.files.map((file) => {
                               const dlKey = `${repo.id}:${file.filename}`;
+                              const fileBasename = file.filename.split("/").pop() ?? file.filename;
+                              const isQueuedOrActive = downloads.some(
+                                (j) =>
+                                  ACTIVE_JOB_STATUSES.has(j.status) &&
+                                  j.repository === repo.id &&
+                                  j.filename === fileBasename,
+                              );
+                              const isAlreadyDownloaded =
+                                models.some(
+                                  (m) =>
+                                    m.repository === repo.id &&
+                                    m.filename === fileBasename &&
+                                    m.file_exists,
+                                ) ||
+                                downloads.some(
+                                  (j) =>
+                                    j.status === "completed" &&
+                                    j.repository === repo.id &&
+                                    j.filename === fileBasename,
+                                );
                               const insufficientSpace =
                                 file.size_bytes !== null &&
                                 repoFiles.disk.free_bytes < file.size_bytes + 64 * 1024 * 1024;
@@ -521,7 +541,12 @@ export function ModelsPage({
                                   </div>
                                   <button
                                     type="button"
-                                    disabled={downloadingKey === dlKey || insufficientSpace}
+                                    disabled={
+                                      downloadingKey === dlKey ||
+                                      isQueuedOrActive ||
+                                      isAlreadyDownloaded ||
+                                      insufficientSpace
+                                    }
                                     onClick={() =>
                                       void handleStartDownload(
                                         repo.id,
@@ -532,11 +557,15 @@ export function ModelsPage({
                                     }
                                     className="rounded bg-[#0f766e] px-2.5 py-1 text-xs font-medium text-white hover:bg-[#0d625b] disabled:opacity-50 shrink-0 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#0f766e]"
                                   >
-                                    {insufficientSpace
-                                      ? "Low disk"
-                                      : downloadingKey === dlKey
-                                        ? "Starting..."
-                                        : "Download"}
+                                    {isAlreadyDownloaded
+                                      ? "Downloaded"
+                                      : isQueuedOrActive
+                                        ? "Downloading..."
+                                        : insufficientSpace
+                                          ? "Low disk"
+                                          : downloadingKey === dlKey
+                                            ? "Starting..."
+                                            : "Download"}
                                   </button>
                                 </div>
                               );

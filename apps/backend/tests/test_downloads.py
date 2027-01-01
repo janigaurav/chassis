@@ -263,7 +263,8 @@ def test_download_complete_duplicate_and_corrupt_gguf(test_config: ChassisConfig
             assert matched[0]["license"] == "apache-2.0"
             assert matched[0]["file_exists"] is True
 
-            # Duplicate download short-circuits
+            # Duplicate download short-circuits without creating a second DownloadJob row
+            count_before = len(ctrl.get("/api/v1/models/downloads").json()["downloads"])
             dup = ctrl.post(
                 "/api/v1/models/download",
                 json={
@@ -274,6 +275,8 @@ def test_download_complete_duplicate_and_corrupt_gguf(test_config: ChassisConfig
             )
             assert dup.status_code == 202
             assert dup.json()["already_exists"] is True
+            assert dup.json()["job"]["id"] == job_id
+            assert len(ctrl.get("/api/v1/models/downloads").json()["downloads"]) == count_before
 
             # Invalid GGUF header fails and does not promote .part
             bad = ctrl.post(

@@ -454,15 +454,24 @@ class DownloadManager:
                 if license_id and not existing_model.license:
                     existing_model.license = license_id
             db.flush()
-            done_job = DownloadJob(
-                model_id=existing_model.id,
-                source_url=self._build_download_url(safe_repo, safe_file),
-                destination_path=str(dest_path),
-                total_bytes=actual_size,
-                downloaded_bytes=actual_size,
-                status="completed",
-            )
-            db.add(done_job)
+            done_job = db.execute(
+                select(DownloadJob)
+                .where(
+                    DownloadJob.destination_path == str(dest_path),
+                    DownloadJob.status == "completed",
+                )
+                .order_by(desc(DownloadJob.id))
+            ).scalars().first()
+            if done_job is None:
+                done_job = DownloadJob(
+                    model_id=existing_model.id,
+                    source_url=self._build_download_url(safe_repo, safe_file),
+                    destination_path=str(dest_path),
+                    total_bytes=actual_size,
+                    downloaded_bytes=actual_size,
+                    status="completed",
+                )
+                db.add(done_job)
             db.commit()
             return {"job": self._serialize_job(db, done_job), "already_exists": True}
 
