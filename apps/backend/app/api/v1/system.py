@@ -117,7 +117,7 @@ def apply_system_update(
     except UpdateError as exc:
         code = (
             status.HTTP_409_CONFLICT
-            if exc.code in ("dirty_working_tree", "detached_head")
+            if exc.code in ("dirty_working_tree", "detached_head", "update_in_progress")
             else status.HTTP_400_BAD_REQUEST
         )
         raise HTTPException(status_code=code, detail=exc.message) from exc

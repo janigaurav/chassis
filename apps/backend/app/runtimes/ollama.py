@@ -99,9 +99,12 @@ class OllamaAdapter(RuntimeAdapter):
             return False, None, f"Ollama returned HTTP {res.status_code} at {target}"
         try:
             data = res.json()
-            version = str(data.get("version")).strip() if data.get("version") else None
         except ValueError:
-            version = None
+            return False, None, f"Ollama returned non-JSON response at {target}"
+        if not isinstance(data, dict) or "version" not in data:
+            return False, None, f"Unexpected /api/version response from {target}"
+        raw_version = data.get("version")
+        version = str(raw_version).strip() if raw_version else None
         return True, version, None
 
     def detect(self) -> RuntimeInfo:
@@ -149,6 +152,11 @@ class OllamaAdapter(RuntimeAdapter):
                 "Invalid JSON returned by Ollama /api/tags.",
                 code="runtime_not_ready",
             ) from exc
+        if not isinstance(payload, dict):
+            raise OllamaRuntimeError(
+                "Unexpected non-object JSON returned by Ollama /api/tags.",
+                code="runtime_not_ready",
+            )
 
         items: list[dict[str, Any]] = []
         for entry in payload.get("models") or []:

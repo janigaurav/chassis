@@ -7,6 +7,7 @@ import os
 import shutil
 import sqlite3
 import subprocess
+import threading
 from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
@@ -106,12 +107,20 @@ def _backup_sqlite(source_db: Path, dest_db: Path) -> None:
 
 def create_config_backup(config: ChassisConfig) -> Path:
     """Snapshot SQLite DB, local.yaml, and local API key before updating."""
+    from uuid import uuid4
+
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
-    backup_dir = config.data_dir / "backups" / f"update-{stamp}"
+    backup_dir = config.data_dir / "backups" / f"update-{stamp}-{uuid4().hex[:6]}"
     backup_dir.mkdir(parents=True, exist_ok=True)
 
     if config.database_path.is_file():
-        _backup_sqlite(config.database_path, backup_dir / config.database_path.name)
+        try:
+            _backup_sqlite(config.database_path, backup_dir / config.database_path.name)
+        except sqlite3.Error as exc:
+            raise UpdateError(
+                f"Database backup failed before update: {exc}",
+                code="backup_failed",
+            ) from exc
 
     local_yaml = config.repo_root / "config" / "local.yaml"
     if local_yaml.is_file():
@@ -235,8 +244,23 @@ def check_for_updates(config: ChassisConfig) -> dict[str, Any]:
     }
 
 
+_UPDATE_LOCK = threading.Lock()
+
+
 def apply_update(config: ChassisConfig) -> dict[str, Any]:
     """Backup user config, fast-forward pull, rebuild frontend, sync backend, and verify state."""
+    if not _UPDATE_LOCK.acquire(blocking=False):
+        raise UpdateError(
+            "An update is already in progress.",
+            code="update_in_progress",
+        )
+    try:
+        return _apply_update_locked(config)
+    finally:
+        _UPDATE_LOCK.release()
+
+
+def _apply_update_locked(config: ChassisConfig) -> dict[str, Any]:
     supported, git_exe, reason = _git_available(config.repo_root)
     if not supported or not git_exe:
         raise UpdateError(reason or "Updates are not supported for this installation.")
@@ -345,7 +369,7 @@ def apply_update(config: ChassisConfig) -> dict[str, Any]:
     backend_dir = config.repo_root / "apps" / "backend"
     if uv_exe and (backend_dir / "pyproject.toml").is_file():
         try:
-            sync_res = _run_cmd([uv_exe, "sync"], cwd=backend_dir, timeout=120.0)
+            sync_res = _run_cmd([uv_exe, "sync", "--frozen"], cwd=backend_dir, timeout=120.0)
             if sync_res.returncode == 0:
                 backend_synced = True
                 steps.append(

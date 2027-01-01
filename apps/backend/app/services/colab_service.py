@@ -594,7 +594,13 @@ def resolve_hf_model(config):
         for name in files
         if name.lower().endswith(".gguf") and "mmproj" not in name.lower()
     ]
-    matches = [name for name in gguf_files if quant.lower() in name.lower()]
+    quant_pattern = re.compile(
+        rf"(?:^|[-.]){re.escape(quant)}(?:$|[-.])",
+        re.IGNORECASE,
+    )
+    matches = [name for name in gguf_files if quant_pattern.search(Path(name).stem)]
+    if not matches:
+        matches = [name for name in gguf_files if quant.lower() in name.lower()]
     if not matches:
         raise RuntimeError(
             f"No GGUF file matching quant '{quant}' in {repo_id}. "
@@ -602,13 +608,31 @@ def resolve_hf_model(config):
         )
     matches.sort(key=lambda name: (name.count("-0000"), len(name), name))
     filename = matches[0]
-    log(f"Downloading {repo_id}/{filename} (this can take several minutes)...")
-    path = hf_hub_download(
-        repo_id=repo_id,
-        filename=filename,
-        local_dir=str(MODEL_DIR),
-        token=token,
-    )
+    shard_match = re.match(r"^(.*)-(\d{5})-of-(\d{5})(\.gguf)$", filename, re.IGNORECASE)
+    files_to_download = [filename]
+    if shard_match:
+        prefix, _idx, total_shards, ext = shard_match.groups()
+        shard_re = re.compile(
+            rf"^{re.escape(prefix)}-\d{{5}}-of-{re.escape(total_shards)}{re.escape(ext)}$",
+            re.IGNORECASE,
+        )
+        shard_group = sorted(name for name in gguf_files if shard_re.match(name))
+        if shard_group:
+            files_to_download = shard_group
+            filename = shard_group[0]
+
+    log(f"Downloading {repo_id}/{filename} ({len(files_to_download)} file(s))...")
+    first_path = None
+    for idx, target_file in enumerate(files_to_download):
+        dl_path = hf_hub_download(
+            repo_id=repo_id,
+            filename=target_file,
+            local_dir=str(MODEL_DIR),
+            token=token,
+        )
+        if idx == 0:
+            first_path = dl_path
+    path = first_path
     log(f"Model file ready: {path}")
     return Path(path)
 
@@ -616,10 +640,12 @@ def resolve_hf_model(config):
 def download_gguf(config):
     url = config["gguf_url"]
     destination = MODEL_DIR / config["gguf_filename"]
-    if destination.is_file() and destination.stat().st_size > 0:
-        size_gb = destination.stat().st_size / 1e9
-        log(f"Reusing existing model file {destination} ({size_gb:.2f} GB)")
-        return destination
+    if destination.is_file() and destination.stat().st_size >= 4:
+        with destination.open("rb") as chk:
+            if chk.read(4) == b"GGUF":
+                size_gb = destination.stat().st_size / 1e9
+                log(f"Reusing existing model file {destination} ({size_gb:.2f} GB)")
+                return destination
 
     headers = {}
     token = config.get("hf_token") or os.environ.get("HF_TOKEN")
@@ -651,6 +677,15 @@ def download_gguf(config):
                     )
                 else:
                     log(f"Downloaded {downloaded / 1e9:.2f} GB")
+    if total and downloaded != total:
+        raise RuntimeError(
+            f"Incomplete download for {destination.name}: got {downloaded} of {total} bytes."
+        )
+    with partial.open("rb") as chk:
+        if chk.read(4) != b"GGUF":
+            raise RuntimeError(
+                f"Downloaded file {destination.name} is not a valid GGUF (bad magic header)."
+            )
     partial.replace(destination)
     log(f"Model saved to {destination} ({destination.stat().st_size / 1e9:.2f} GB)")
     return destination

@@ -97,7 +97,8 @@ def parse_supported_flags(help_output: str) -> set[str]:
         stripped = line.lstrip()
         if not stripped.startswith("-"):
             continue
-        for flag in _FLAG_RE.findall(stripped.split("  ", 1)[0]):
+        flag_section = re.split(r"\s{2,}(?![-\s])", stripped, maxsplit=1)[0]
+        for flag in _FLAG_RE.findall(flag_section):
             flags.add(flag)
     return flags
 
@@ -313,7 +314,7 @@ class LlamaCppAdapter(RuntimeAdapter):
         devices, backends = parse_llama_devices(devices_out)
 
         help_out = self._run_probe(executable, ["--help"])
-        supported_flags = parse_supported_flags(help_out)
+        supported_flags = parse_supported_flags(help_out) if help_out.strip() else None
 
         with self._lock:
             self._cached_exe_path = executable
@@ -328,7 +329,7 @@ class LlamaCppAdapter(RuntimeAdapter):
             executable_path=str(executable),
             devices=devices,
             backends=backends,
-            supported_flags=sorted(supported_flags),
+            supported_flags=sorted(supported_flags) if supported_flags else [],
             capabilities=self.get_capabilities(),
         )
 
@@ -351,20 +352,27 @@ class LlamaCppAdapter(RuntimeAdapter):
                 "runtimes.llama_cpp.executable in config.",
                 code="runtime_not_installed",
             )
-        return Path(info.executable_path), set(info.supported_flags)
+        with self._lock:
+            return Path(info.executable_path), self._supported_flags_cache
 
     def start(self, config: RuntimeLaunchConfig) -> RuntimeInstanceHandle:
         executable, supported_flags = self._ensure_executable_and_flags()
         args = build_launch_args(executable, config, supported_flags)
 
-        self.logs_dir.mkdir(parents=True, exist_ok=True)
         log_path = self.logs_dir / f"llama_cpp-{config.instance_id}.log"
 
         creation_flags = 0
         if os.name == "nt":
             creation_flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
-        log_fh = log_path.open("wb")
+        try:
+            self.logs_dir.mkdir(parents=True, exist_ok=True)
+            log_fh = log_path.open("wb")
+        except OSError as exc:
+            raise RuntimeExecutionError(
+                f"Failed to open llama-server log file '{log_path}': {exc}",
+                code="runtime_log_error",
+            ) from exc
         try:
             proc = subprocess.Popen(
                 args,

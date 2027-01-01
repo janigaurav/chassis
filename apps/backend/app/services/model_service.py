@@ -69,10 +69,12 @@ def find_sibling_mmproj(model_path: Path) -> Path | None:
     ]
     if not candidates:
         return None
-    if len(candidates) == 1:
-        return candidates[0]
-
     model_tokens = _mmproj_match_tokens(model_path.stem)
+    if len(candidates) == 1:
+        only_tokens = _mmproj_match_tokens(candidates[0].stem)
+        generic_only = only_tokens <= {"mmproj", "model", "f16", "bf16", "q8", "q8_0", "f32"}
+        return candidates[0] if (generic_only or (model_tokens & only_tokens)) else None
+
     best_candidate: Path | None = None
     best_score = 0
     tied = False

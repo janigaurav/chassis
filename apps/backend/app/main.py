@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 import logging
 import time
 from collections.abc import AsyncIterator
@@ -34,13 +35,25 @@ _MUTATING_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 _VITE_DEV_PORT = 5173
 
 
+def _normalize_host(raw: str | None) -> str | None:
+    if not raw:
+        return None
+    lowered = raw.lower()
+    try:
+        return ipaddress.ip_address(lowered).compressed
+    except ValueError:
+        return lowered
+
+
 def _parse_host_header(raw_host: str) -> tuple[str | None, int | None]:
     cleaned = raw_host.strip()
     if not cleaned:
         return None, None
-    parsed = urlparse(f"http://{cleaned}")
     try:
-        return (parsed.hostname.lower() if parsed.hostname else None), parsed.port
+        parsed = urlparse(f"http://{cleaned}")
+        if parsed.path or parsed.params or parsed.query or parsed.fragment:
+            return None, None
+        return _normalize_host(parsed.hostname), parsed.port
     except ValueError:
         return None, None
 
@@ -113,8 +126,10 @@ def create_app(config: ChassisConfig | None = None) -> FastAPI:
             and request.url.path.startswith("/api/")
         ):
             raw_host = request.headers.get("host")
-            host_name, host_port = _parse_host_header(raw_host) if raw_host else (None, None)
-            if raw_host and host_name not in _LOCAL_HOST_HEADERS:
+            host_name, host_port = (
+                _parse_host_header(raw_host) if raw_host is not None else (None, None)
+            )
+            if raw_host is not None and host_name not in _LOCAL_HOST_HEADERS:
                 return JSONResponse(
                     status_code=status.HTTP_403_FORBIDDEN,
                     content={"detail": "Forbidden non-local Host header."},
@@ -123,21 +138,20 @@ def create_app(config: ChassisConfig | None = None) -> FastAPI:
             if request.method in _MUTATING_METHODS:
                 origin = request.headers.get("origin")
                 if origin is not None:
-                    parsed_origin = urlparse(origin.strip())
                     try:
-                        origin_host = (
-                            parsed_origin.hostname.lower() if parsed_origin.hostname else None
-                        )
+                        parsed_origin = urlparse(origin.strip())
+                        origin_scheme = parsed_origin.scheme
+                        origin_host = _normalize_host(parsed_origin.hostname)
                         origin_port = parsed_origin.port
                     except ValueError:
-                        origin_host, origin_port = None, None
+                        origin_scheme, origin_host, origin_port = "", None, None
                     if origin_port is None:
-                        origin_port = 443 if parsed_origin.scheme == "https" else 80
+                        origin_port = 443 if origin_scheme == "https" else 80
                     allowed_ports = {resolved_config.app.port, _VITE_DEV_PORT}
                     if host_port is not None:
                         allowed_ports.add(host_port)
                     if (
-                        parsed_origin.scheme not in ("http", "https")
+                        origin_scheme not in ("http", "https")
                         or origin_host not in _LOCAL_ORIGIN_HOSTS
                         or origin_port not in allowed_ports
                     ):

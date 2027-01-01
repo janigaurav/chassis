@@ -95,6 +95,11 @@ async def _serve_dual_servers(
     )
 
     control_task = asyncio.create_task(control_server.serve())
+    while not control_server.started and not control_task.done():
+        await asyncio.sleep(0.02)
+    if control_task.done():
+        await control_task
+        return
     gateway_task = asyncio.create_task(gateway_server.serve())
     browser_task: asyncio.Task[None] | None = None
     if open_browser and dashboard_url:

@@ -369,7 +369,18 @@ class DownloadManager:
         progress_percent: float | None = None
         if total and total > 0:
             progress_percent = round(min(100.0, (downloaded / total) * 100.0), 1)
-        part_exists = Path(f"{job.destination_path}.part").is_file()
+        part_path = Path(f"{job.destination_path}.part")
+        try:
+            part_size = part_path.stat().st_size
+            part_exists = True
+        except OSError:
+            part_size = 0
+            part_exists = False
+        part_valid = (
+            not part_exists
+            or part_size < 4
+            or is_valid_gguf_file(part_path)
+        )
         return {
             "id": job.id,
             "model_id": job.model_id,
@@ -383,16 +394,30 @@ class DownloadManager:
             "progress_percent": progress_percent,
             "status": job.status,
             "error": job.error,
-            "resumable": job.status in ("cancelled", "failed") and (part_exists or downloaded == 0),
+            "resumable": (
+                job.status in ("cancelled", "failed")
+                and (part_exists or downloaded == 0)
+                and part_valid
+            ),
         }
 
     def list_jobs(self, db: Session, limit: int = 30) -> list[dict[str, Any]]:
-        rows = db.execute(
-            select(DownloadJob).order_by(desc(DownloadJob.id)).limit(max(1, min(limit, 100)))
+        clamped = max(1, min(limit, 100))
+        active_rows = db.execute(
+            select(DownloadJob).where(DownloadJob.status.in_(("downloading", "queued")))
         ).scalars().all()
-        # Keep active jobs at the top for quick scanning
+        active_ids = {row.id for row in active_rows}
+        remaining = max(0, clamped - len(active_rows))
+        other_rows: list[DownloadJob] = []
+        if remaining > 0:
+            stmt = select(DownloadJob)
+            if active_ids:
+                stmt = stmt.where(DownloadJob.id.notin_(active_ids))
+            other_rows = db.execute(
+                stmt.order_by(desc(DownloadJob.id)).limit(remaining)
+            ).scalars().all()
         order = {"downloading": 0, "queued": 1, "failed": 2, "cancelled": 3, "completed": 4}
-        rows_sorted = sorted(rows, key=lambda r: order.get(r.status, 5))
+        rows_sorted = sorted([*active_rows, *other_rows], key=lambda r: order.get(r.status, 5))
         return [self._serialize_job(db, row) for row in rows_sorted]
 
     def get_job(self, db: Session, job_id: str) -> dict[str, Any] | None:
@@ -415,24 +440,77 @@ class DownloadManager:
         dest_path = _safe_destination_path(self._config.models_dir, safe_repo, safe_file)
         part_path = Path(f"{dest_path}.part")
 
-        existing_job = db.execute(
-            select(DownloadJob).where(
-                DownloadJob.destination_path == str(dest_path),
-                DownloadJob.status.in_(("queued", "downloading")),
+        with self._lock:
+            existing_job = db.execute(
+                select(DownloadJob).where(
+                    DownloadJob.destination_path == str(dest_path),
+                    DownloadJob.status.in_(("queued", "downloading")),
+                )
+            ).scalars().first()
+            if existing_job is not None:
+                return {"job": self._serialize_job(db, existing_job), "already_exists": False}
+
+            quant, params, _is_mmproj = _extract_file_meta(safe_file)
+            stem = Path(safe_file).stem
+            existing_model = db.execute(
+                select(Model).where(Model.local_path == str(dest_path))
+            ).scalar_one_or_none()
+
+            # Already downloaded and valid on disk
+            if is_valid_gguf_file(dest_path) and (
+                expected_size_bytes is None or dest_path.stat().st_size == expected_size_bytes
+            ):
+                actual_size = dest_path.stat().st_size
+                if existing_model is None:
+                    existing_model = Model(
+                        name=stem,
+                        provider="huggingface",
+                        repository=safe_repo,
+                        filename=Path(safe_file).name,
+                        local_path=str(dest_path),
+                        format="GGUF",
+                        quantization=quant,
+                        parameters=params,
+                        file_size_bytes=actual_size,
+                        license=license_id,
+                        download_status="completed",
+                    )
+                    db.add(existing_model)
+                else:
+                    existing_model.download_status = "completed"
+                    existing_model.file_size_bytes = actual_size
+                    if license_id and not existing_model.license:
+                        existing_model.license = license_id
+                db.flush()
+                done_job = db.execute(
+                    select(DownloadJob)
+                    .where(
+                        DownloadJob.destination_path == str(dest_path),
+                        DownloadJob.status == "completed",
+                    )
+                    .order_by(desc(DownloadJob.id))
+                ).scalars().first()
+                if done_job is None:
+                    done_job = DownloadJob(
+                        model_id=existing_model.id,
+                        source_url=self._build_download_url(safe_repo, safe_file),
+                        destination_path=str(dest_path),
+                        total_bytes=actual_size,
+                        downloaded_bytes=actual_size,
+                        status="completed",
+                    )
+                    db.add(done_job)
+                db.commit()
+                return {"job": self._serialize_job(db, done_job), "already_exists": True}
+
+            existing_part = part_path.stat().st_size if part_path.is_file() else 0
+            remaining = (
+                max(0, expected_size_bytes - existing_part)
+                if expected_size_bytes is not None
+                else None
             )
-        ).scalars().first()
-        if existing_job is not None:
-            return {"job": self._serialize_job(db, existing_job), "already_exists": False}
+            _check_disk_space(self._config.models_dir, remaining)
 
-        quant, params, _is_mmproj = _extract_file_meta(safe_file)
-        stem = Path(safe_file).stem
-        existing_model = db.execute(
-            select(Model).where(Model.local_path == str(dest_path))
-        ).scalar_one_or_none()
-
-        # Already downloaded and valid on disk
-        if is_valid_gguf_file(dest_path):
-            actual_size = dest_path.stat().st_size
             if existing_model is None:
                 existing_model = Model(
                     name=stem,
@@ -443,81 +521,33 @@ class DownloadManager:
                     format="GGUF",
                     quantization=quant,
                     parameters=params,
-                    file_size_bytes=actual_size,
+                    file_size_bytes=expected_size_bytes,
                     license=license_id,
-                    download_status="completed",
+                    download_status="downloading",
                 )
                 db.add(existing_model)
+                db.flush()
             else:
-                existing_model.download_status = "completed"
-                existing_model.file_size_bytes = actual_size
-                if license_id and not existing_model.license:
+                existing_model.repository = safe_repo
+                existing_model.quantization = quant
+                existing_model.parameters = params
+                existing_model.download_status = "downloading"
+                if expected_size_bytes is not None:
+                    existing_model.file_size_bytes = expected_size_bytes
+                if license_id:
                     existing_model.license = license_id
-            db.flush()
-            done_job = db.execute(
-                select(DownloadJob)
-                .where(
-                    DownloadJob.destination_path == str(dest_path),
-                    DownloadJob.status == "completed",
-                )
-                .order_by(desc(DownloadJob.id))
-            ).scalars().first()
-            if done_job is None:
-                done_job = DownloadJob(
-                    model_id=existing_model.id,
-                    source_url=self._build_download_url(safe_repo, safe_file),
-                    destination_path=str(dest_path),
-                    total_bytes=actual_size,
-                    downloaded_bytes=actual_size,
-                    status="completed",
-                )
-                db.add(done_job)
-            db.commit()
-            return {"job": self._serialize_job(db, done_job), "already_exists": True}
 
-        existing_part = part_path.stat().st_size if part_path.is_file() else 0
-        remaining = (
-            max(0, expected_size_bytes - existing_part) if expected_size_bytes is not None else None
-        )
-        _check_disk_space(self._config.models_dir, remaining)
-
-        if existing_model is None:
-            existing_model = Model(
-                name=stem,
-                provider="huggingface",
-                repository=safe_repo,
-                filename=Path(safe_file).name,
-                local_path=str(dest_path),
-                format="GGUF",
-                quantization=quant,
-                parameters=params,
-                file_size_bytes=expected_size_bytes,
-                license=license_id,
-                download_status="downloading",
+            job = DownloadJob(
+                model_id=existing_model.id,
+                source_url=self._build_download_url(safe_repo, safe_file),
+                destination_path=str(dest_path),
+                total_bytes=expected_size_bytes,
+                downloaded_bytes=existing_part,
+                status="queued",
             )
-            db.add(existing_model)
-            db.flush()
-        else:
-            existing_model.repository = safe_repo
-            existing_model.quantization = quant
-            existing_model.parameters = params
-            existing_model.download_status = "downloading"
-            if expected_size_bytes is not None:
-                existing_model.file_size_bytes = expected_size_bytes
-            if license_id:
-                existing_model.license = license_id
-
-        job = DownloadJob(
-            model_id=existing_model.id,
-            source_url=self._build_download_url(safe_repo, safe_file),
-            destination_path=str(dest_path),
-            total_bytes=expected_size_bytes,
-            downloaded_bytes=existing_part,
-            status="queued",
-        )
-        db.add(job)
-        db.commit()
-        db.refresh(job)
+            db.add(job)
+            db.commit()
+            db.refresh(job)
 
         self._spawn_worker(job.id, hf_token=hf_token)
         return {"job": self._serialize_job(db, job), "already_exists": False}
@@ -528,36 +558,61 @@ class DownloadManager:
         job_id: str,
         hf_token: str | None = None,
     ) -> dict[str, Any]:
-        job = db.get(DownloadJob, job_id)
-        if job is None:
-            raise DownloadError(
-                f"Download job '{job_id}' not found.",
-                code="job_not_found",
-                status_code=404,
+        with self._lock:
+            job = db.get(DownloadJob, job_id)
+            if job is None:
+                raise DownloadError(
+                    f"Download job '{job_id}' not found.",
+                    code="job_not_found",
+                    status_code=404,
+                )
+            if job.status in ("queued", "downloading"):
+                return self._serialize_job(db, job)
+            if job.status == "completed":
+                raise DownloadError(
+                    "Download job is already completed.",
+                    code="job_completed",
+                    status_code=409,
+                )
+            conflicting = db.execute(
+                select(DownloadJob).where(
+                    DownloadJob.destination_path == job.destination_path,
+                    DownloadJob.id != job.id,
+                    DownloadJob.status.in_(("queued", "downloading")),
+                )
+            ).scalars().first()
+            if conflicting is not None:
+                raise DownloadError(
+                    "Another download for this file is already in progress.",
+                    code="download_in_progress",
+                    status_code=409,
+                )
+            part_path = Path(f"{job.destination_path}.part")
+            try:
+                existing_part = part_path.stat().st_size
+                part_exists = True
+            except OSError:
+                existing_part = 0
+                part_exists = False
+            if part_exists and existing_part >= 4 and not is_valid_gguf_file(part_path):
+                raise DownloadError(
+                    "Partial download file is corrupt. Delete or start a fresh download.",
+                    code="corrupt_partial_download",
+                    status_code=409,
+                )
+            remaining = (
+                max(0, job.total_bytes - existing_part) if job.total_bytes is not None else None
             )
-        if job.status in ("queued", "downloading"):
-            return self._serialize_job(db, job)
-        if job.status == "completed":
-            raise DownloadError(
-                "Download job is already completed.",
-                code="job_completed",
-                status_code=409,
-            )
-        part_path = Path(f"{job.destination_path}.part")
-        existing_part = part_path.stat().st_size if part_path.is_file() else 0
-        remaining = (
-            max(0, job.total_bytes - existing_part) if job.total_bytes is not None else None
-        )
-        _check_disk_space(self._config.models_dir, remaining)
+            _check_disk_space(self._config.models_dir, remaining)
 
-        job.downloaded_bytes = existing_part
-        job.status = "queued"
-        job.error = None
-        model = db.get(Model, job.model_id)
-        if model is not None:
-            model.download_status = "downloading"
-        db.commit()
-        db.refresh(job)
+            job.downloaded_bytes = existing_part
+            job.status = "queued"
+            job.error = None
+            model = db.get(Model, job.model_id)
+            if model is not None:
+                model.download_status = "downloading"
+            db.commit()
+            db.refresh(job)
 
         self._spawn_worker(job.id, hf_token=hf_token)
         return self._serialize_job(db, job)
@@ -582,21 +637,25 @@ class DownloadManager:
         if event is not None:
             event.set()
         if thread is not None and thread.is_alive():
-            thread.join(timeout=3.0)
+            thread.join(timeout=5.0)
 
         db.refresh(job)
         if job.status in ("queued", "downloading"):
             job.status = "cancelled"
             job.error = "Cancelled by user."
         part_path = Path(f"{job.destination_path}.part")
-        if delete_partial and part_path.is_file():
-            try:
+        try:
+            if delete_partial and part_path.is_file():
                 part_path.unlink()
                 job.downloaded_bytes = 0
+            elif part_path.is_file():
+                job.downloaded_bytes = part_path.stat().st_size
+        except OSError:
+            try:
+                if part_path.is_file():
+                    job.downloaded_bytes = part_path.stat().st_size
             except OSError:
                 pass
-        elif part_path.is_file():
-            job.downloaded_bytes = part_path.stat().st_size
 
         model = db.get(Model, job.model_id)
         if model is not None and job.status != "completed":
@@ -609,11 +668,16 @@ class DownloadManager:
         return f"{self._hf_base_url}/{repo_id}/resolve/main/{quoted}"
 
     def _spawn_worker(self, job_id: str, hf_token: str | None = None) -> None:
-        cancel_event = threading.Event()
         with self._lock:
             prev = self._cancel_events.get(job_id)
+            prev_thread = self._threads.get(job_id)
             if prev is not None:
                 prev.set()
+        if prev_thread is not None and prev_thread.is_alive():
+            prev_thread.join(timeout=2.0)
+
+        cancel_event = threading.Event()
+        with self._lock:
             self._cancel_events[job_id] = cancel_event
             thread = threading.Thread(
                 target=self._run_download,
@@ -633,9 +697,10 @@ class DownloadManager:
         try:
             with self._session_factory() as db:
                 job = db.get(DownloadJob, job_id)
-                if job is None:
+                if job is None or job.status == "cancelled" or cancel_event.is_set():
                     return
                 source_url = job.source_url
+                expected_job_total = job.total_bytes
                 dest_path = Path(job.destination_path)
                 part_path = Path(f"{dest_path}.part")
                 dest_path.parent.mkdir(parents=True, exist_ok=True)
@@ -655,8 +720,25 @@ class DownloadManager:
             ) as client:
                 with client.stream("GET", source_url, headers=headers) as res:
                     if res.status_code == 416 and part_path.is_file():
-                        # Already fully downloaded on disk.
-                        self._finalize_download(job_id, part_path, dest_path)
+                        total_416 = _parse_content_range_total(res.headers.get("Content-Range"))
+                        part_size = part_path.stat().st_size
+                        matches_expected = (
+                            total_416 is not None and part_size == total_416
+                        ) or (
+                            total_416 is None
+                            and expected_job_total is not None
+                            and part_size == expected_job_total
+                            and is_valid_gguf_file(part_path)
+                        )
+                        if matches_expected:
+                            self._finalize_download(job_id, part_path, dest_path, cancel_event)
+                        else:
+                            self._mark_job_error(
+                                job_id,
+                                "Range resume rejected (file size mismatch). Restart download.",
+                                status="failed",
+                                downloaded_bytes=part_size,
+                            )
                         return
 
                     if res.status_code in (401, 403):
@@ -687,7 +769,26 @@ class DownloadManager:
                     written = existing_bytes if is_resume else 0
                     total_bytes: int | None = None
                     if is_resume:
-                        total_bytes = _parse_content_range_total(res.headers.get("Content-Range"))
+                        cr_header = (res.headers.get("Content-Range") or "").strip()
+                        if not cr_header.lower().startswith("bytes "):
+                            self._mark_job_error(
+                                job_id,
+                                "Upstream 206 response missing valid Content-Range header.",
+                                status="failed",
+                                downloaded_bytes=existing_bytes,
+                            )
+                            return
+                        range_part = cr_header[6:].split("/", 1)[0]
+                        start_str = range_part.split("-", 1)[0].strip()
+                        if not start_str.isdigit() or int(start_str) != existing_bytes:
+                            self._mark_job_error(
+                                job_id,
+                                "Upstream Content-Range offset did not match local .part file.",
+                                status="failed",
+                                downloaded_bytes=existing_bytes,
+                            )
+                            return
+                        total_bytes = _parse_content_range_total(cr_header)
                     else:
                         cl = res.headers.get("Content-Length")
                         if cl and cl.isdigit():
@@ -726,7 +827,25 @@ class DownloadManager:
                                         job.downloaded_bytes = written
                                         db.commit()
 
-            self._finalize_download(job_id, part_path, dest_path)
+            if cancel_event.is_set():
+                self._mark_job_error(
+                    job_id,
+                    "Cancelled by user.",
+                    status="cancelled",
+                    downloaded_bytes=written,
+                )
+                return
+
+            if total_bytes is not None and written != total_bytes:
+                self._mark_job_error(
+                    job_id,
+                    f"Download ended early ({written}/{total_bytes} bytes). Resume to continue.",
+                    status="failed",
+                    downloaded_bytes=written,
+                )
+                return
+
+            self._finalize_download(job_id, part_path, dest_path, cancel_event)
         except DownloadError as exc:
             self._mark_job_error(job_id, exc.message, status="failed")
         except httpx.TimeoutException:
@@ -745,10 +864,24 @@ class DownloadManager:
             self._mark_job_error(job_id, f"Disk error during download: {exc}", status="failed")
         finally:
             with self._lock:
-                self._cancel_events.pop(job_id, None)
-                self._threads.pop(job_id, None)
+                if self._cancel_events.get(job_id) is cancel_event:
+                    self._cancel_events.pop(job_id, None)
+                    self._threads.pop(job_id, None)
 
-    def _finalize_download(self, job_id: str, part_path: Path, dest_path: Path) -> None:
+    def _finalize_download(
+        self,
+        job_id: str,
+        part_path: Path,
+        dest_path: Path,
+        cancel_event: threading.Event | None = None,
+    ) -> None:
+        if cancel_event is not None and cancel_event.is_set():
+            return
+        with self._session_factory() as db:
+            existing = db.get(DownloadJob, job_id)
+            if existing is None or existing.status == "cancelled":
+                return
+
         if not is_valid_gguf_file(part_path):
             self._mark_job_error(
                 job_id,
@@ -786,6 +919,8 @@ class DownloadManager:
         with self._session_factory() as db:
             job = db.get(DownloadJob, job_id)
             if job is None:
+                return
+            if job.status == "cancelled" and status != "cancelled":
                 return
             if downloaded_bytes is not None:
                 job.downloaded_bytes = downloaded_bytes

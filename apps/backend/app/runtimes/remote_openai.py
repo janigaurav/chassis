@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ipaddress
 import logging
+import socket
 import threading
 from datetime import UTC, datetime
 from pathlib import Path
@@ -34,6 +35,14 @@ _BLOCKED_METADATA_HOSTS = {
 }
 
 
+def _check_blocked_ip(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> None:
+    if ip.is_link_local or ip.is_unspecified or ip.is_multicast:
+        raise RemoteRuntimeError(
+            "Link-local, unspecified, and multicast addresses are not allowed as remote runtimes.",
+            code="invalid_endpoint",
+        )
+
+
 def _validate_remote_host(hostname: str) -> None:
     """Block cloud metadata, link-local, unspecified, and multicast targets.
 
@@ -48,13 +57,30 @@ def _validate_remote_host(hostname: str) -> None:
         )
     try:
         ip = ipaddress.ip_address(lowered)
-    except ValueError:
+        _check_blocked_ip(ip)
         return
-    if ip.is_link_local or ip.is_unspecified or ip.is_multicast:
-        raise RemoteRuntimeError(
-            "Link-local, unspecified, and multicast addresses are not allowed as remote runtimes.",
-            code="invalid_endpoint",
-        )
+    except ValueError:
+        pass
+    try:
+        packed = socket.inet_aton(lowered)
+        ip = ipaddress.ip_address(socket.inet_ntoa(packed))
+        _check_blocked_ip(ip)
+        return
+    except OSError:
+        pass
+    try:
+        infos = socket.getaddrinfo(lowered, None, proto=socket.IPPROTO_TCP)
+    except OSError:
+        return
+    for info in infos:
+        sockaddr = info[4]
+        if not sockaddr:
+            continue
+        addr_str = str(sockaddr[0]).split("%", 1)[0]
+        try:
+            _check_blocked_ip(ipaddress.ip_address(addr_str))
+        except ValueError:
+            continue
 
 
 class RemoteRuntimeError(ChassisError):
@@ -150,14 +176,21 @@ class RemoteOpenAIAdapter(RuntimeAdapter):
     def probe(self, endpoint: str, api_key: str | None = None) -> tuple[bool, int | None, str]:
         """Check whether an endpoint answers an authenticated GET /v1/models."""
         url = f"{endpoint}/v1/models"
+        timeout = httpx.Timeout(connect=3.0, read=5.0, write=3.0, pool=3.0)
         try:
-            response = httpx.get(url, headers=_auth_headers(api_key), timeout=8.0)
+            response = httpx.get(url, headers=_auth_headers(api_key), timeout=timeout)
         except httpx.TimeoutException:
             return False, None, "Remote endpoint timed out."
         except httpx.RequestError as exc:
             return False, None, f"Remote endpoint is unreachable: {exc.__class__.__name__}"
 
         if response.status_code == 200:
+            try:
+                body = response.json()
+            except ValueError:
+                return False, 502, "Remote endpoint returned non-JSON from /v1/models."
+            if not isinstance(body, dict) or not isinstance(body.get("data"), list):
+                return False, 502, "Remote endpoint /v1/models response is missing a 'data' list."
             return True, 200, "ready"
         if response.status_code in (401, 403):
             return (

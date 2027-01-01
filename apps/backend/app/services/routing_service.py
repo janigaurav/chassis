@@ -152,7 +152,7 @@ def list_aliases(db: Session, runtime_manager: RuntimeManager) -> list[dict[str,
     runtimes_by_id = {r.id: r for r in db.execute(select(Runtime)).scalars().all()}
     instances_by_id = {i.id: i for i in db.execute(select(RuntimeInstance)).scalars().all()}
     fb_settings = db.execute(
-        select(Setting).where(Setting.key.startswith(_FALLBACK_SETTING_PREFIX))
+        select(Setting).where(Setting.key.like("alias\\_fallback.%", escape="\\"))
     ).scalars().all()
     fallbacks_by_id: dict[str, str] = {}
     for setting in fb_settings:
@@ -232,6 +232,12 @@ def create_alias(
                 code="instance_not_found",
                 status_code=404,
             )
+        if inst.model_id != model.id:
+            raise AliasResolutionError(
+                f"Runtime instance '{runtime_instance_id}' is not serving model '{model.id}'.",
+                code="invalid_instance",
+                status_code=400,
+            )
 
     normalized_fallback = _validate_and_normalize_fallback(db, cleaned_alias, fallback_alias)
 
@@ -261,7 +267,7 @@ def update_alias(
     alias_id: str,
     alias: str | None = None,
     model_id: str | None = None,
-    runtime_instance_id: str | None = None,
+    runtime_instance_id: Any = _UNSET,
     enabled: bool | None = None,
     priority: int | None = None,
     fallback_alias: Any = _UNSET,
@@ -297,18 +303,28 @@ def update_alias(
                 status_code=404,
             )
         row.model_id = model.id
-        if runtime_instance_id is None:
+        if runtime_instance_id is _UNSET:
             row.runtime_instance_id = None
 
-    if runtime_instance_id is not None:
-        inst = db.get(RuntimeInstance, runtime_instance_id)
-        if inst is None:
-            raise AliasResolutionError(
-                f"Runtime instance '{runtime_instance_id}' not found.",
-                code="instance_not_found",
-                status_code=404,
-            )
-        row.runtime_instance_id = inst.id
+    if runtime_instance_id is not _UNSET:
+        if runtime_instance_id is None:
+            row.runtime_instance_id = None
+        else:
+            inst = db.get(RuntimeInstance, runtime_instance_id)
+            if inst is None:
+                raise AliasResolutionError(
+                    f"Runtime instance '{runtime_instance_id}' not found.",
+                    code="instance_not_found",
+                    status_code=404,
+                )
+            if inst.model_id != row.model_id:
+                raise AliasResolutionError(
+                    f"Runtime instance '{runtime_instance_id}' is not serving "
+                    f"model '{row.model_id}'.",
+                    code="invalid_instance",
+                    status_code=400,
+                )
+            row.runtime_instance_id = inst.id
 
     if enabled is not None:
         row.enabled = enabled
@@ -329,7 +345,7 @@ def update_alias(
 
     if row.alias != old_alias_name:
         fb_settings = db.execute(
-            select(Setting).where(Setting.key.startswith(_FALLBACK_SETTING_PREFIX))
+            select(Setting).where(Setting.key.like("alias\\_fallback.%", escape="\\"))
         ).scalars().all()
         for setting in fb_settings:
             if setting.value_json == old_alias_name:
@@ -351,7 +367,7 @@ def delete_alias(db: Session, alias_id: str) -> bool:
     deleted_name = row.alias
     _set_alias_fallback(db, row.id, None)
     fb_settings = db.execute(
-        select(Setting).where(Setting.key.startswith(_FALLBACK_SETTING_PREFIX))
+        select(Setting).where(Setting.key.like("alias\\_fallback.%", escape="\\"))
     ).scalars().all()
     for setting in fb_settings:
         if setting.value_json == deleted_name:
@@ -451,57 +467,73 @@ def activate_alias(
                     Runtime.name == model.repository,
                 )
             ).scalar_one_or_none()
-        if target_runtime is None:
+        if target_runtime is None and (
+            model is None
+            or model.provider not in ("local_filesystem", "huggingface", "ollama")
+        ):
             target_runtime = db.execute(
                 select(Runtime).where(Runtime.type == REMOTE_RUNTIME_TYPE).order_by(Runtime.name)
             ).scalars().first()
         if target_runtime is None:
             raise AliasResolutionError(
-                "No llama.cpp or remote runtime registered to load model.",
+                "No compatible runtime registered to load model.",
                 code="runtime_unavailable",
                 status_code=503,
             )
 
-        try:
-            started = runtime_manager.start_instance(
-                db,
-                runtime_id=target_runtime.id,
-                params=StartRuntimeParams(
-                    model_id=row.model_id,
-                    ctx_size=ctx_size,
-                    device=device,
-                    remote_model_name=remote_model_name,
-                    replace_active=True,
-                ),
-            )
-        except ChassisError as exc:
-            raise AliasResolutionError(
-                exc.message,
-                code=exc.code,
-                status_code=503 if exc.code == "runtime_not_ready" else 400,
-            ) from exc
-        deadline = time.monotonic() + wait_seconds
-        state = started["status"]
-        while time.monotonic() < deadline:
-            health = runtime_manager.check_health(db, target_runtime.id, started["id"])
-            state = health["state"]
-            if state == RuntimeState.READY.value:
-                ready_instance = db.get(RuntimeInstance, started["id"])
-                break
-            if state == RuntimeState.FAILED.value:
+        with runtime_manager._get_runtime_lock(target_runtime.id):
+            ready_instance = _find_ready_instance_for_model(db, runtime_manager, row.model_id)
+            started_id: str | None = None
+            if ready_instance is None:
+                try:
+                    started = runtime_manager.start_instance(
+                        db,
+                        runtime_id=target_runtime.id,
+                        params=StartRuntimeParams(
+                            model_id=row.model_id,
+                            ctx_size=ctx_size,
+                            device=device,
+                            remote_model_name=remote_model_name,
+                            replace_active=True,
+                        ),
+                    )
+                    started_id = started["id"]
+                except ChassisError as exc:
+                    raise AliasResolutionError(
+                        exc.message,
+                        code=exc.code,
+                        status_code=(
+                            503 if exc.code in ("runtime_not_ready", "runtime_unavailable") else 400
+                        ),
+                    ) from exc
+
+        if ready_instance is None and started_id is not None:
+            deadline = time.monotonic() + wait_seconds
+            state = started["status"]
+            current_id = started_id
+            while time.monotonic() < deadline:
+                health = runtime_manager.check_health(db, target_runtime.id, current_id)
+                if health.get("instance_id"):
+                    current_id = str(health["instance_id"])
+                state = health["state"]
+                if state == RuntimeState.READY.value:
+                    ready_instance = db.get(RuntimeInstance, current_id)
+                    break
+                if state in (RuntimeState.FAILED.value, RuntimeState.STOPPED.value):
+                    raise AliasResolutionError(
+                        health.get("detail")
+                        or f"Model stopped or failed while loading ({state}).",
+                        code="model_load_failed",
+                        status_code=503,
+                    )
+                time.sleep(0.4)
+
+            if ready_instance is None:
                 raise AliasResolutionError(
-                    health.get("detail") or "Model failed while loading.",
-                    code="model_load_failed",
+                    f"Model is still '{state}' after {wait_seconds:.0f}s.",
+                    code="model_not_ready",
                     status_code=503,
                 )
-            time.sleep(0.4)
-
-        if ready_instance is None:
-            raise AliasResolutionError(
-                f"Model is still '{state}' after {wait_seconds:.0f}s.",
-                code="model_not_ready",
-                status_code=503,
-            )
 
     row.runtime_instance_id = ready_instance.id
     row.enabled = True

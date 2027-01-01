@@ -12,6 +12,7 @@ from datetime import UTC, datetime
 from typing import Annotated, Any
 from uuid import uuid4
 
+import anyio
 import httpx
 from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse, StreamingResponse
@@ -287,7 +288,15 @@ def create_gateway_app(
             return _error_response(400, "Invalid JSON request body.", "invalid_json", request_id)
 
         requested_alias = payload.get("model") if isinstance(payload, dict) else None
-        is_stream = bool(payload.get("stream", False)) if isinstance(payload, dict) else False
+        raw_stream = payload.get("stream", False) if isinstance(payload, dict) else False
+        if raw_stream is not None and not isinstance(raw_stream, bool):
+            return _error_response(
+                400,
+                "Field 'stream' must be a boolean.",
+                "invalid_request",
+                request_id,
+            )
+        is_stream = bool(raw_stream)
 
         manager: RuntimeManager = request.app.state.runtime_manager
         metrics: GatewayMetricsBuffer = request.app.state.gateway_metrics
@@ -316,11 +325,11 @@ def create_gateway_app(
                     if raw_tps > 0:
                         tps = round(float(raw_tps), 2)
             if tps is None and c_toks and c_toks > 0:
-                window_s = gen_elapsed_s if (gen_elapsed_s and gen_elapsed_s > 0.05) else (
-                    elapsed_ms / 1000.0
-                )
-                if window_s > 0:
-                    tps = round(c_toks / window_s, 2)
+                if gen_elapsed_s is not None:
+                    if gen_elapsed_s > 0.05:
+                        tps = round(c_toks / gen_elapsed_s, 2)
+                elif elapsed_ms > 0:
+                    tps = round(c_toks / (elapsed_ms / 1000.0), 2)
             return p_toks, c_toks, tps
 
         def record_metric(
@@ -372,7 +381,7 @@ def create_gateway_app(
         except AliasResolutionError as exc:
             if exc.status_code == 503:
                 resolved_target: Any = None
-                if config.gateway.auto_activate_alias:
+                if resolved_config.gateway.auto_activate_alias:
                     def _auto_activate_sync() -> Any:
                         with request.app.state.session_factory() as act_db:
                             return auto_activate_alias_if_possible(
@@ -509,11 +518,14 @@ def create_gateway_app(
 
                 if upstream_res.status_code >= 400:
                     record_metric(upstream_res.status_code, target.backend_type, "backend_error")
-                    return _translate_upstream_error(
+                    err_resp = _translate_upstream_error(
                         upstream_res.status_code,
                         upstream_res.content,
                         request_id,
                     )
+                    for k, v in _response_headers().items():
+                        err_resp.headers[k] = v
+                    return err_resp
 
                 try:
                     body = upstream_res.json()
@@ -546,52 +558,82 @@ def create_gateway_app(
                 metrics.end_request()
 
         metrics.begin_request()
-        while True:
-            client = httpx.AsyncClient(timeout=180.0)
-            try:
-                upstream_cm = client.stream(
-                    "POST",
-                    upstream_url,
-                    json=sanitized,
-                    headers=upstream_headers,
-                )
-                upstream_stream = await upstream_cm.__aenter__()
-                break
-            except httpx.TimeoutException:
-                await client.aclose()
-                if _try_switch_to_fallback():
-                    continue
-                metrics.end_request()
-                record_metric(504, target.backend_type, "backend_timeout")
-                return _error_response(
-                    504,
-                    "Inference backend timed out before streaming.",
-                    "backend_timeout",
-                    request_id,
-                    error_type="api_error",
-                )
-            except httpx.RequestError:
-                await client.aclose()
-                if _try_switch_to_fallback():
-                    continue
-                metrics.end_request()
-                record_metric(503, target.backend_type, "runtime_unavailable")
-                return _error_response(
-                    503,
-                    "Inference backend is unreachable.",
-                    "runtime_unavailable",
-                    request_id,
-                    error_type="api_error",
-                )
+        upstream_cm: Any = None
+        upstream_stream: Any = None
+        client: httpx.AsyncClient | None = None
+        handoff_to_stream = False
+        try:
+            while True:
+                client = httpx.AsyncClient(timeout=httpx.Timeout(180.0, connect=10.0))
+                try:
+                    upstream_cm = client.stream(
+                        "POST",
+                        upstream_url,
+                        json=sanitized,
+                        headers=upstream_headers,
+                    )
+                    upstream_stream = await upstream_cm.__aenter__()
+                    break
+                except httpx.TimeoutException:
+                    await client.aclose()
+                    client = None
+                    if _try_switch_to_fallback():
+                        continue
+                    record_metric(504, target.backend_type, "backend_timeout")
+                    return _error_response(
+                        504,
+                        "Inference backend timed out before streaming.",
+                        "backend_timeout",
+                        request_id,
+                        error_type="api_error",
+                    )
+                except (httpx.RequestError, httpx.InvalidURL):
+                    await client.aclose()
+                    client = None
+                    if _try_switch_to_fallback():
+                        continue
+                    record_metric(503, target.backend_type, "runtime_unavailable")
+                    return _error_response(
+                        503,
+                        "Inference backend is unreachable.",
+                        "runtime_unavailable",
+                        request_id,
+                        error_type="api_error",
+                    )
 
-        if upstream_stream.status_code >= 400:
-            raw_err = await upstream_stream.aread()
-            status_code = upstream_stream.status_code
-            await upstream_cm.__aexit__(None, None, None)
-            await client.aclose()
-            metrics.end_request()
-            record_metric(status_code, target.backend_type, "backend_error")
-            return _translate_upstream_error(status_code, raw_err, request_id)
+            if upstream_stream.status_code >= 400:
+                try:
+                    raw_err = await upstream_stream.aread()
+                    status_code = upstream_stream.status_code
+                finally:
+                    with anyio.CancelScope(shield=True):
+                        try:
+                            await upstream_cm.__aexit__(None, None, None)
+                        finally:
+                            await client.aclose()
+                    client = None
+                    upstream_cm = None
+                record_metric(status_code, target.backend_type, "backend_error")
+                err_resp = _translate_upstream_error(status_code, raw_err, request_id)
+                for k, v in _response_headers().items():
+                    err_resp.headers[k] = v
+                return err_resp
+
+            handoff_to_stream = True
+        finally:
+            if not handoff_to_stream:
+                with anyio.CancelScope(shield=True):
+                    try:
+                        if upstream_cm is not None and upstream_stream is not None:
+                            await upstream_cm.__aexit__(None, None, None)
+                    finally:
+                        if client is not None:
+                            await client.aclose()
+                metrics.end_request()
+
+        assert upstream_cm is not None
+        assert upstream_stream is not None
+        assert client is not None
 
         async def sse_generator() -> AsyncIterator[bytes]:
             stream_err: str | None = None
@@ -618,7 +660,7 @@ def create_gateway_app(
                     data_str = line[5:].strip()
                     if data_str == "[DONE]":
                         yield b"data: [DONE]\n\n"
-                        continue
+                        break
                     try:
                         chunk = json.loads(data_str)
                         if isinstance(chunk, dict):
@@ -670,8 +712,11 @@ def create_gateway_app(
                 yield f"data: {err_payload}\n\n".encode()
                 yield b"data: [DONE]\n\n"
             finally:
-                await upstream_cm.__aexit__(None, None, None)
-                await client.aclose()
+                with anyio.CancelScope(shield=True):
+                    try:
+                        await upstream_cm.__aexit__(None, None, None)
+                    finally:
+                        await client.aclose()
                 metrics.end_request()
                 status_recorded = 499 if disconnected else (200 if stream_err is None else 502)
                 record_metric(

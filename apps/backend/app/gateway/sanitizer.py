@@ -52,11 +52,15 @@ def sanitize_chat_completion_payload(
         raise GatewayRequestError("Field 'messages' is required and must be a non-empty list.")
 
     n_val = payload.get("n")
-    if n_val is not None and n_val != 1:
+    if n_val is not None and (isinstance(n_val, bool) or n_val != 1):
         raise GatewayRequestError(
             "Parameter 'n' values other than 1 are not supported by local runtimes.",
             code="unsupported_feature",
         )
+
+    raw_stream = payload.get("stream")
+    if raw_stream is not None and not isinstance(raw_stream, bool):
+        raise GatewayRequestError("Field 'stream' must be a boolean.")
 
     for unsupported_key in _UNSUPPORTED_CHAT_FIELDS:
         if payload.get(unsupported_key) is not None:
@@ -82,7 +86,7 @@ def sanitize_chat_completion_payload(
 
         if "max_completion_tokens" in cleaned:
             max_comp = cleaned.pop("max_completion_tokens")
-            if "max_tokens" not in cleaned and max_comp is not None:
+            if cleaned.get("max_tokens") is None and max_comp is not None:
                 cleaned["max_tokens"] = max_comp
             notes.append("translate:max_completion_tokens->max_tokens")
 

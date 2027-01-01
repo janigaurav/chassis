@@ -87,13 +87,18 @@ def put_alias(
         fallback_arg = (
             payload.fallback_alias if "fallback_alias" in payload.model_fields_set else _UNSET
         )
+        runtime_instance_arg = (
+            payload.runtime_instance_id
+            if "runtime_instance_id" in payload.model_fields_set
+            else _UNSET
+        )
         item = update_alias(
             db,
             manager,
             alias_id=alias_id,
             alias=payload.alias,
             model_id=payload.model_id,
-            runtime_instance_id=payload.runtime_instance_id,
+            runtime_instance_id=runtime_instance_arg,
             enabled=payload.enabled,
             priority=payload.priority,
             fallback_alias=fallback_arg,

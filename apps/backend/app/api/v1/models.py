@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
@@ -93,9 +93,10 @@ def search_models_endpoint(
 def list_hf_repo_files_endpoint(
     repo_id: str,
     download_manager: Annotated[DownloadManager, Depends(get_download_manager)],
+    x_hf_token: Annotated[str | None, Header(alias="X-HF-Token")] = None,
 ) -> dict[str, Any]:
     try:
-        return download_manager.list_repo_gguf_files(repo_id)
+        return download_manager.list_repo_gguf_files(repo_id, hf_token=x_hf_token)
     except DownloadError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
 

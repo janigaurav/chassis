@@ -133,9 +133,7 @@ def _terminate_orphaned_llama_pid(
         return
 
     cmdline = " ".join(cmdline_parts).lower()
-    expected = os.path.normpath(str(expected_model_path)).lower() if os.name == "nt" else (
-        os.path.normpath(str(expected_model_path))
-    )
+    expected = os.path.normpath(str(expected_model_path)).lower()
     if "llama" not in proc_name and "llama-server" not in cmdline:
         return
     if expected and expected not in cmdline:
@@ -381,9 +379,6 @@ class RuntimeManager:
         else:
             runtime = existing
             endpoint_changed = runtime.endpoint != normalized
-            runtime.endpoint = normalized
-            runtime.status = RuntimeState.DISCOVERED.value
-            db.commit()
             if endpoint_changed or api_key is not None:
                 active_instances = db.execute(
                     select(RuntimeInstance).where(
@@ -393,6 +388,11 @@ class RuntimeManager:
                 ).scalars().all()
                 for active in active_instances:
                     self.stop_instance(db, runtime.id, active.id)
+            if endpoint_changed and api_key is None:
+                # Never forward a previous host's API key to a newly configured endpoint.
+                self._set_runtime_secret(db, runtime.id, "")
+            runtime.endpoint = normalized
+            runtime.status = RuntimeState.DISCOVERED.value
 
         self._set_runtime_secret(db, runtime.id, api_key)
         db.commit()
@@ -686,7 +686,13 @@ class RuntimeManager:
             ):
                 instances = [active_instance, *instances[:4]]
             if active_instance is not None:
-                self._refresh_instance_health(db, active_instance)
+                health = self._refresh_instance_health(db, active_instance)
+                if health.get("instance_id") and health["instance_id"] != active_instance.id:
+                    replacement = db.get(RuntimeInstance, health["instance_id"])
+                    if replacement is not None:
+                        active_instance = replacement
+                        if all(inst.id != replacement.id for inst in instances):
+                            instances = [replacement, *instances[:4]]
 
             info = self._get_runtime_info(rt)
             try:
@@ -795,43 +801,46 @@ class RuntimeManager:
         instance: RuntimeInstance,
         reason: str | None,
     ) -> dict[str, Any] | None:
-        if instance.id in self._user_stopped_instances:
-            return None
+        with self._get_runtime_lock(instance.runtime_id):
+            if instance.id in self._user_stopped_instances:
+                return None
 
-        state = self._recovery_by_runtime.setdefault(instance.runtime_id, _RecoveryState())
-        if state.attempts >= MAX_RECOVERY_ATTEMPTS:
-            base_err = reason or instance.last_error or "Process crashed"
-            instance.last_error = (
-                f"Auto-recovery exhausted after {MAX_RECOVERY_ATTEMPTS} attempts: {base_err}"
+            state = self._recovery_by_runtime.setdefault(instance.runtime_id, _RecoveryState())
+            if state.attempts >= MAX_RECOVERY_ATTEMPTS:
+                base_err = reason or instance.last_error or "Process crashed"
+                instance.last_error = (
+                    f"Auto-recovery exhausted after {MAX_RECOVERY_ATTEMPTS} attempts: {base_err}"
+                )
+                db.commit()
+                return None
+
+            now = time.monotonic()
+            if now < state.next_retry_at:
+                instance.status = RuntimeState.RESTARTING.value
+                db.commit()
+                return None
+
+            state.attempts += 1
+            backoff_s = RECOVERY_BACKOFF_BASE_S * (2 ** (state.attempts - 1))
+            state.next_retry_at = now + backoff_s
+            state.last_reason = reason
+            logger.warning(
+                "Auto-recovering crashed llama.cpp instance=%s (attempt %d/%d, next backoff %.1fs)",
+                instance.id,
+                state.attempts,
+                MAX_RECOVERY_ATTEMPTS,
+                backoff_s,
             )
-            db.commit()
-            return None
-
-        now = time.monotonic()
-        if now < state.next_retry_at:
-            return None
-
-        state.attempts += 1
-        backoff_s = RECOVERY_BACKOFF_BASE_S * (2 ** (state.attempts - 1))
-        state.next_retry_at = now + backoff_s
-        state.last_reason = reason
-        logger.warning(
-            "Auto-recovering crashed llama.cpp instance=%s (attempt %d/%d, next backoff %.1fs)",
-            instance.id,
-            state.attempts,
-            MAX_RECOVERY_ATTEMPTS,
-            backoff_s,
-        )
-        try:
-            params = self._build_restart_params(instance)
-            return self.start_instance(db, instance.runtime_id, params, reset_recovery=False)
-        except ChassisError as exc:
-            instance.last_error = (
-                f"Auto-recovery attempt {state.attempts}/{MAX_RECOVERY_ATTEMPTS} "
-                f"failed: {exc.message}"
-            )
-            db.commit()
-            return None
+            try:
+                params = self._build_restart_params(instance)
+                return self.start_instance(db, instance.runtime_id, params, reset_recovery=False)
+            except ChassisError as exc:
+                instance.last_error = (
+                    f"Auto-recovery attempt {state.attempts}/{MAX_RECOVERY_ATTEMPTS} "
+                    f"failed: {exc.message}"
+                )
+                db.commit()
+                return None
 
     def _refresh_instance_health(self, db: Session, instance: RuntimeInstance) -> dict[str, Any]:
         runtime = db.get(Runtime, instance.runtime_id)
@@ -1426,6 +1435,8 @@ class RuntimeManager:
             instance = self._resolve_target_instance(
                 db, runtime_id, instance_id=instance_id, active_only=instance_id is None
             )
+            self._user_stopped_instances.add(instance.id)
+            self._recovery_by_runtime.pop(instance.runtime_id, None)
             runtime = db.get(Runtime, instance.runtime_id)
             if runtime is not None:
                 adapter = self._adapter_for(runtime.type)
@@ -1433,8 +1444,6 @@ class RuntimeManager:
                     instance.id,
                     timeout_seconds=self.config.runtimes.llama_cpp.shutdown_timeout_seconds,
                 )
-            self._user_stopped_instances.add(instance.id)
-            self._recovery_by_runtime.pop(instance.runtime_id, None)
             instance.status = RuntimeState.STOPPED.value
             db.commit()
             db.refresh(instance)
@@ -1485,11 +1494,16 @@ class RuntimeManager:
         except RuntimeServiceError:
             adapter = self.llama_cpp
         handle = adapter.get_handle(instance.id)
-        prefix = "remote_openai" if runtime_type == REMOTE_RUNTIME_TYPE else "llama_cpp"
+        if runtime_type == REMOTE_RUNTIME_TYPE:
+            fallback_name = f"remote_openai-{instance.id}.log"
+        elif runtime_type == OLLAMA_RUNTIME_TYPE:
+            fallback_name = f"ollama-{instance.id[:8]}.log"
+        else:
+            fallback_name = f"llama_cpp-{instance.id}.log"
         log_path = (
             handle.log_path
             if handle is not None
-            else (self.config.logs_dir / "runtimes" / f"{prefix}-{instance.id}.log")
+            else (self.config.logs_dir / "runtimes" / fallback_name)
         )
         if not log_path.is_file():
             return {"instance_id": instance.id, "log_path": str(log_path), "lines": []}
@@ -1533,12 +1547,13 @@ class RuntimeManager:
             "max_tokens": max_tokens,
             "temperature": 0.2,
             "stream": False,
+        }
+        if runtime_type in ("llama.cpp", REMOTE_RUNTIME_TYPE):
             # Thinking models (for example Qwen3.5) otherwise spend the whole
             # probe token budget on reasoning_content and return empty content.
-            "chat_template_kwargs": {"enable_thinking": False},
-        }
+            probe_payload["chat_template_kwargs"] = {"enable_thinking": False}
         remote_model_name = (instance.config_json or {}).get("remote_model_name")
-        if runtime_type == REMOTE_RUNTIME_TYPE:
+        if runtime_type in (REMOTE_RUNTIME_TYPE, OLLAMA_RUNTIME_TYPE):
             model = db.get(Model, instance.model_id)
             probe_payload["model"] = remote_model_name or (model.name if model else "default")
         try:
