@@ -100,12 +100,18 @@ export function App() {
       setRecentRequests(reqsRes.requests);
       setLastUpdated(new Date().toLocaleTimeString());
       setError(null);
+      return true;
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to connect to Chassis backend.");
+      return false;
     } finally {
       setRefreshing(false);
     }
   }, []);
+
+  const refreshAll = useCallback(async () => {
+    await loadData();
+  }, [loadData]);
 
   useEffect(() => {
     void loadData();
@@ -131,8 +137,14 @@ export function App() {
 
   const refreshRuntimesOnly = useCallback(async () => {
     try {
-      const res = await fetchRuntimes();
-      setRuntimes(res.runtimes);
+      const [runtimesRes, aliasesRes, healthRes] = await Promise.all([
+        fetchRuntimes(),
+        fetchAliases(),
+        fetchSystemHealth(),
+      ]);
+      setRuntimes(runtimesRes.runtimes);
+      setAliases(aliasesRes.aliases);
+      setHealth(healthRes);
     } catch {
       // Keep existing state on transient poll failure; full refresh surfaces errors.
     }
@@ -154,6 +166,10 @@ export function App() {
     setPreselectedModelId(modelId);
     selectSection("runtimes");
   }
+
+  const handleConsumePreselectedModel = useCallback(() => {
+    setPreselectedModelId(null);
+  }, []);
 
   const isHealthy = health?.status === "ok" && !error;
   const statusLabel = error ? "Offline" : health?.status === "ok" ? "Ready" : "Starting";
@@ -182,7 +198,7 @@ export function App() {
           refreshing={refreshing}
           lastUpdated={lastUpdated}
           error={error}
-          onRefresh={() => loadData()}
+          onRefresh={loadData}
         />
       ) : null}
 
@@ -191,7 +207,7 @@ export function App() {
           models={models}
           defaultModelsDir={settingsData?.config.storage.models_directory ?? "models"}
           defaultPresetsFile={settingsData?.config.runtimes.llama_cpp.presets_file ?? ""}
-          onRefresh={() => loadData()}
+          onRefresh={refreshAll}
           onLoadModel={handleLoadModelInRuntime}
         />
       ) : null}
@@ -203,10 +219,11 @@ export function App() {
           presets={presets}
           info={info}
           preselectedModelId={preselectedModelId}
+          onConsumePreselectedModel={handleConsumePreselectedModel}
           defaultContextLength={defaultContextLength}
           defaultParallelSlots={defaultParallelSlots}
           onPoll={refreshRuntimesOnly}
-          onRefresh={loadData}
+          onRefresh={refreshAll}
           onOpenLogs={() => selectSection("logs")}
         />
       ) : null}

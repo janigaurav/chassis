@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { fetchRuntimeLogs, fetchSystemLogs } from "../services/api";
 import type { LogsResponse, RuntimeItem } from "../types/system";
 
@@ -7,35 +7,69 @@ interface LogsPageProps {
 }
 
 export function LogsPage({ runtimes }: LogsPageProps) {
-  const llama = runtimes.find((rt) => rt.type === "llama.cpp") ?? runtimes[0] ?? null;
+  const defaultRuntime = runtimes.find((rt) => rt.type === "llama.cpp") ?? runtimes[0] ?? null;
+  const [selectedRuntimeId, setSelectedRuntimeId] = useState<string>(defaultRuntime?.id ?? "");
   const [source, setSource] = useState<"runtime" | "system">("runtime");
   const [logs, setLogs] = useState<LogsResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [lastUpdated, setLastUpdated] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const requestSeqRef = useRef(0);
+
+  useEffect(() => {
+    if (runtimes.length === 0) {
+      if (selectedRuntimeId) {
+        setSelectedRuntimeId("");
+      }
+      return;
+    }
+    if (!selectedRuntimeId || !runtimes.some((rt) => rt.id === selectedRuntimeId)) {
+      const preferred = runtimes.find((rt) => rt.type === "llama.cpp") ?? runtimes[0];
+      setSelectedRuntimeId(preferred.id);
+    }
+  }, [runtimes, selectedRuntimeId]);
+
+  const activeRuntime = runtimes.find((rt) => rt.id === selectedRuntimeId) ?? defaultRuntime;
 
   const loadLogs = useCallback(async () => {
+    const seq = ++requestSeqRef.current;
     setLoading(true);
     setError(null);
     try {
       if (source === "runtime") {
-        if (!llama) {
-          setLogs(null);
-          setError("No runtime discovered yet. Run Re-detect on Runtimes or switch to Control Plane Logs.");
+        if (!activeRuntime) {
+          if (seq === requestSeqRef.current) {
+            setLogs(null);
+            setError(
+              "No runtime discovered yet. Run Re-detect on Runtimes or switch to Control Plane Logs.",
+            );
+          }
           return;
         }
-        setLogs(await fetchRuntimeLogs(llama.id, 150));
+        const res = await fetchRuntimeLogs(activeRuntime.id, 150);
+        if (seq === requestSeqRef.current) {
+          setLogs(res);
+        }
       } else {
-        setLogs(await fetchSystemLogs(150));
+        const res = await fetchSystemLogs(150);
+        if (seq === requestSeqRef.current) {
+          setLogs(res);
+        }
       }
-      setLastUpdated(new Date().toLocaleTimeString());
+      if (seq === requestSeqRef.current) {
+        setLastUpdated(new Date().toLocaleTimeString());
+      }
     } catch (err) {
-      setLogs(null);
-      setError(err instanceof Error ? err.message : "No logs available yet.");
+      if (seq === requestSeqRef.current) {
+        setLogs(null);
+        setError(err instanceof Error ? err.message : "No logs available yet.");
+      }
     } finally {
-      setLoading(false);
+      if (seq === requestSeqRef.current) {
+        setLoading(false);
+      }
     }
-  }, [source, llama]);
+  }, [source, activeRuntime]);
 
   useEffect(() => {
     void loadLogs();
@@ -51,7 +85,21 @@ export function LogsPage({ runtimes }: LogsPageProps) {
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {source === "runtime" && runtimes.length > 1 ? (
+            <select
+              aria-label="Select runtime for logs"
+              value={activeRuntime?.id ?? ""}
+              onChange={(e) => setSelectedRuntimeId(e.target.value)}
+              className="rounded border border-[#d6d2c9] bg-white px-2.5 py-1.5 text-xs text-[#16181d] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#0f766e]"
+            >
+              {runtimes.map((rt) => (
+                <option key={rt.id} value={rt.id}>
+                  {rt.name} ({rt.type})
+                </option>
+              ))}
+            </select>
+          ) : null}
           <button
             type="button"
             aria-pressed={source === "runtime"}

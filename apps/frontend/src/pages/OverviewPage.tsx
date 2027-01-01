@@ -11,7 +11,7 @@ interface OverviewPageProps {
   refreshing: boolean;
   lastUpdated: string | null;
   error: string | null;
-  onRefresh: () => Promise<void>;
+  onRefresh: () => Promise<boolean | void>;
 }
 
 export function OverviewPage({
@@ -51,7 +51,10 @@ export function OverviewPage({
       window.clearTimeout(refreshTimerRef.current);
       refreshTimerRef.current = null;
     }
-    await onRefresh();
+    const result = await onRefresh();
+    if (result === false) {
+      return;
+    }
     setJustRefreshed(true);
     refreshTimerRef.current = window.setTimeout(() => {
       refreshTimerRef.current = null;

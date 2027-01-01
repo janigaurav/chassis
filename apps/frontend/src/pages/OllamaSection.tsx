@@ -16,7 +16,7 @@ interface OllamaSectionProps {
 export function OllamaSection({ runtimes, models, onRefresh }: OllamaSectionProps) {
   const ollama = runtimes.find((rt) => rt.type === "ollama") ?? null;
   const ollamaModels = models.filter((item) => item.provider === "ollama");
-  const selectableModels = ollamaModels.length > 0 ? ollamaModels : models;
+  const selectableModels = ollamaModels;
 
   const [selectedModelId, setSelectedModelId] = useState<string>("");
   const [modelTag, setModelTag] = useState<string>("");
@@ -25,7 +25,13 @@ export function OllamaSection({ runtimes, models, onRefresh }: OllamaSectionProp
   const [notice, setNotice] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!selectedModelId && selectableModels.length > 0) {
+    if (selectableModels.length === 0) {
+      if (selectedModelId) {
+        setSelectedModelId("");
+      }
+      return;
+    }
+    if (!selectedModelId || !selectableModels.some((m) => m.id === selectedModelId)) {
       setSelectedModelId(selectableModels[0].id);
     }
   }, [selectableModels, selectedModelId]);

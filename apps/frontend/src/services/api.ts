@@ -30,9 +30,21 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
   if (!response.ok) {
     let message = `Request failed (${response.status})`;
     try {
-      const data = (await response.json()) as { detail?: string };
-      if (data.detail) {
+      const data = (await response.json()) as {
+        detail?: string | Array<{ msg?: string; loc?: Array<string | number> }>;
+      };
+      if (typeof data.detail === "string" && data.detail.trim()) {
         message = data.detail;
+      } else if (Array.isArray(data.detail) && data.detail.length > 0) {
+        const formatted = data.detail
+          .map((item) => {
+            const loc = Array.isArray(item.loc) ? item.loc.join(".") : "";
+            return loc && item.msg ? `${loc}: ${item.msg}` : (item.msg ?? "");
+          })
+          .filter(Boolean);
+        if (formatted.length > 0) {
+          message = formatted.join("; ");
+        }
       }
     } catch {
       // Keep status message fallback when error body is not JSON.
@@ -142,12 +154,21 @@ export function searchHfModels(
   });
 }
 
-export function fetchHfRepoFiles(repoId: string): Promise<HfRepoFilesResponse> {
+export function fetchHfRepoFiles(
+  repoId: string,
+  hfToken?: string,
+): Promise<HfRepoFilesResponse> {
   const encodedRepo = repoId
     .split("/")
     .map((part) => encodeURIComponent(part))
     .join("/");
-  return requestJson<HfRepoFilesResponse>(`/api/v1/models/hf/${encodedRepo}/files`);
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  if (hfToken?.trim()) {
+    headers["X-HF-Token"] = hfToken.trim();
+  }
+  return requestJson<HfRepoFilesResponse>(`/api/v1/models/hf/${encodedRepo}/files`, {
+    headers,
+  });
 }
 
 export function fetchDownloads(limit = 30): Promise<{ downloads: DownloadJobItem[] }> {

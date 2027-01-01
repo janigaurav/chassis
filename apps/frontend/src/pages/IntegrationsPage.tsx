@@ -136,11 +136,14 @@ export function IntegrationsPage({
   async function handleDelete(aliasId: string) {
     setError(null);
     setNotice(null);
+    setBusy(true);
     try {
       await deleteAlias(aliasId);
       onRefresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to delete alias.");
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -200,18 +203,22 @@ export function IntegrationsPage({
 
   async function handleRevealKey() {
     setError(null);
+    setBusy(true);
     try {
       const info = await fetchApiKeyInfo(true);
       setRevealedKey(info.api_key ?? null);
       onApiKeyUpdated(info);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not reveal API key.");
+    } finally {
+      setBusy(false);
     }
   }
 
   async function handleRotateKey() {
     setError(null);
     setNotice(null);
+    setBusy(true);
     try {
       const info = await rotateApiKey();
       setRevealedKey(info.api_key ?? null);
@@ -219,6 +226,8 @@ export function IntegrationsPage({
       setNotice("Generated a new local API key.");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not rotate API key.");
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -358,16 +367,18 @@ export function IntegrationsPage({
               ) : (
                 <button
                   type="button"
+                  disabled={busy}
                   onClick={() => void handleRevealKey()}
-                  className="rounded border border-[#d6d2c9] bg-white px-3 py-2 text-xs font-medium text-[#16181d] hover:bg-[#f2f0ea] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#0f766e]"
+                  className="rounded border border-[#d6d2c9] bg-white px-3 py-2 text-xs font-medium text-[#16181d] hover:bg-[#f2f0ea] disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#0f766e]"
                 >
                   Reveal
                 </button>
               )}
               <button
                 type="button"
+                disabled={busy}
                 onClick={() => void handleRotateKey()}
-                className="rounded border border-[#d6d2c9] bg-white px-3 py-2 text-xs font-medium text-[#5a606b] hover:bg-[#f2f0ea] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#0f766e]"
+                className="rounded border border-[#d6d2c9] bg-white px-3 py-2 text-xs font-medium text-[#5a606b] hover:bg-[#f2f0ea] disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#0f766e]"
               >
                 Rotate
               </button>
@@ -538,9 +549,10 @@ export function IntegrationsPage({
                   </button>
                   <button
                     type="button"
+                    disabled={busy}
                     aria-label={`Delete alias ${item.alias}`}
                     onClick={() => void handleDelete(item.id)}
-                    className="rounded border border-[#d6d2c9] bg-white px-3 py-1.5 text-xs font-medium text-[#5a606b] hover:bg-[#f2f0ea] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#0f766e]"
+                    className="rounded border border-[#d6d2c9] bg-white px-3 py-1.5 text-xs font-medium text-[#5a606b] hover:bg-[#f2f0ea] disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#0f766e]"
                   >
                     Delete
                   </button>
@@ -598,7 +610,7 @@ export function IntegrationsPage({
                 </div>
                 <button
                   type="button"
-                  disabled={ocBusy}
+                  disabled={ocBusy || aliases.length === 0}
                   onClick={() => void handleConfigureOpenCode()}
                   className="rounded bg-[#0f766e] px-3.5 py-1.5 text-xs font-medium text-white hover:bg-[#0d625b] disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0f766e]"
                 >

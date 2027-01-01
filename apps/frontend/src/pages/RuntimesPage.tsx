@@ -26,6 +26,7 @@ interface RuntimesPageProps {
   presets: LlamaPresetItem[];
   info?: SystemInfo | null;
   preselectedModelId: string | null;
+  onConsumePreselectedModel?: () => void;
   defaultContextLength?: number;
   defaultParallelSlots?: number;
   onPoll?: () => Promise<void>;
@@ -41,6 +42,7 @@ export function RuntimesPage({
   presets,
   info = null,
   preselectedModelId,
+  onConsumePreselectedModel,
   defaultContextLength = 8192,
   defaultParallelSlots = 1,
   onPoll,
@@ -89,10 +91,18 @@ export function RuntimesPage({
   useEffect(() => {
     if (preselectedModelId) {
       setSelectedModelId(preselectedModelId);
-    } else if (!selectedModelId && ggufModels.length > 0) {
+      if (ggufModels.some((m) => m.id === preselectedModelId)) {
+        onConsumePreselectedModel?.();
+      }
+    } else if (
+      ggufModels.length > 0 &&
+      (!selectedModelId || !ggufModels.some((m) => m.id === selectedModelId))
+    ) {
       setSelectedModelId(ggufModels[0].id);
+    } else if (ggufModels.length === 0 && selectedModelId) {
+      setSelectedModelId("");
     }
-  }, [preselectedModelId, ggufModels, selectedModelId]);
+  }, [preselectedModelId, onConsumePreselectedModel, ggufModels, selectedModelId]);
 
   const modelPresets = presets.filter((p) => p.model_id === selectedModelId);
 
@@ -501,7 +511,7 @@ export function RuntimesPage({
               </select>
             </div>
 
-            {modelPresets.length > 0 ? (
+            {modelPresets.length > 0 || Boolean(selectedPresetName) ? (
               <div>
                 <label htmlFor="launch-preset" className="block text-sm font-medium text-[#2d323b]">
                   models.ini Preset
@@ -513,6 +523,10 @@ export function RuntimesPage({
                   className="mt-1 w-full rounded border border-[#d6d2c9] bg-white px-3 py-2 font-mono text-sm text-[#16181d] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#0f766e]"
                 >
                   <option value="">Custom / saved model profile</option>
+                  {selectedPresetName &&
+                  !modelPresets.some((preset) => preset.name === selectedPresetName) ? (
+                    <option value={selectedPresetName}>{selectedPresetName}</option>
+                  ) : null}
                   {modelPresets.map((preset) => (
                     <option key={preset.name} value={preset.name}>
                       {preset.name}
@@ -534,6 +548,9 @@ export function RuntimesPage({
                   className="mt-1 w-full rounded border border-[#d6d2c9] bg-white px-3 py-2 font-mono text-sm text-[#16181d]"
                 >
                   <option value="auto">auto</option>
+                  {device !== "auto" && !llama.devices.some((dev) => dev.id === device) ? (
+                    <option value={device}>{device}</option>
+                  ) : null}
                   {llama.devices.map((dev) => (
                     <option key={dev.id} value={dev.id}>
                       {dev.id}: {dev.name}

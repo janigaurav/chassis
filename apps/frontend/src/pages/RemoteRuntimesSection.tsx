@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
   checkRuntimeHealth,
   deleteRuntime,
@@ -80,14 +80,16 @@ export function RemoteRuntimesSection({
   const busy = busyKey !== null;
   const isEditing = editingRuntimeId !== null;
   const insecureEndpoint = isInsecureRemoteEndpoint(endpoint);
+  const lastAppliedPrefillRef = useRef<GeneratedColabNotebook | null>(null);
 
   useEffect(() => {
-    if (!colabPrefill) {
+    if (!colabPrefill || isEditing || lastAppliedPrefillRef.current === colabPrefill) {
       return;
     }
+    lastAppliedPrefillRef.current = colabPrefill;
     setApiKey(colabPrefill.apiKey);
     setRemoveStoredKey(false);
-  }, [colabPrefill]);
+  }, [colabPrefill, isEditing]);
 
   function resetForm() {
     setName("");
@@ -135,6 +137,7 @@ export function RemoteRuntimesSection({
     setName(rt.name);
     setEndpoint(rt.endpoint ?? "");
     setApiKey("");
+    setPresetHint(null);
     setRemoveStoredKey(false);
     setError(null);
     setNotice(null);
@@ -206,6 +209,11 @@ export function RemoteRuntimesSection({
         ...(modelId ? { model_id: modelId } : {}),
         remote_model_name: remoteName || undefined,
       });
+      setProbeReplies((prev) => {
+        const next = { ...prev };
+        delete next[rt.id];
+        return next;
+      });
       setNotice(`Connected to '${rt.name}'.`);
       await onRefresh();
     });
@@ -222,6 +230,11 @@ export function RemoteRuntimesSection({
   async function handleRestart(rt: RuntimeItem, instanceId: string) {
     await withBusy(`restart-${rt.id}`, async () => {
       await restartRuntime(rt.id, instanceId);
+      setProbeReplies((prev) => {
+        const next = { ...prev };
+        delete next[rt.id];
+        return next;
+      });
       setNotice(`Reconnected '${rt.name}'.`);
       await onRefresh();
     });
@@ -230,6 +243,11 @@ export function RemoteRuntimesSection({
   async function handleStop(rt: RuntimeItem, instanceId: string) {
     await withBusy(`stop-${rt.id}`, async () => {
       await stopRuntime(rt.id, instanceId);
+      setProbeReplies((prev) => {
+        const next = { ...prev };
+        delete next[rt.id];
+        return next;
+      });
       setNotice(`Disconnected '${rt.name}' (cloud worker was not terminated).`);
       await onRefresh();
     });
@@ -238,6 +256,9 @@ export function RemoteRuntimesSection({
   async function handleDelete(rt: RuntimeItem) {
     await withBusy(`delete-${rt.id}`, async () => {
       await deleteRuntime(rt.id);
+      if (editingRuntimeId === rt.id) {
+        resetForm();
+      }
       setNotice(`Removed remote runtime '${rt.name}'.`);
       await onRefresh();
     });

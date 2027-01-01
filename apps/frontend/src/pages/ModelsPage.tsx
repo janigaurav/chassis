@@ -196,14 +196,19 @@ export function ModelsPage({
       return;
     }
     setExpandedRepo(repoId);
-    if (repoFilesMap[repoId]) {
+    const cacheKey = `${repoId}::${hfToken.trim()}`;
+    if (repoFilesMap[cacheKey]) {
       return;
     }
     setHfError(null);
     setRepoLoading(repoId);
     try {
-      const res = await fetchHfRepoFiles(repoId);
-      setRepoFilesMap((prev) => ({ ...prev, [repoId]: res }));
+      const res = await fetchHfRepoFiles(repoId, hfToken);
+      setRepoFilesMap((prev) => ({
+        ...prev,
+        [repoId]: res,
+        [cacheKey]: res,
+      }));
     } catch (err) {
       setHfError(err instanceof Error ? err.message : "Failed to load repository files.");
       setExpandedRepo(null);
@@ -704,7 +709,10 @@ export function ModelsPage({
                           embeddings
                         </span>
                       ) : null}
-                      {model.provider === "local_filesystem" && !model.file_exists ? (
+                      {!model.file_exists &&
+                      (model.provider === "local_filesystem" ||
+                        (model.provider === "huggingface" &&
+                          model.download_status === "completed")) ? (
                         <span className="rounded border border-[#e7c6c2] bg-[#fdf2f0] px-1.5 py-0.5 font-mono text-xs text-[#9f2d20]">
                           Missing on disk
                         </span>
@@ -723,7 +731,9 @@ export function ModelsPage({
                   </div>
 
                   <div className="flex items-center gap-2 shrink-0">
-                    {model.provider === "local_filesystem" ? (
+                    {(model.provider === "local_filesystem" ||
+                      model.provider === "huggingface") &&
+                    model.format === "GGUF" ? (
                       <button
                         type="button"
                         disabled={!model.file_exists}
