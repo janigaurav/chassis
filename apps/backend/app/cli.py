@@ -52,7 +52,27 @@ def _build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-async def _serve_dual_servers(config: ChassisConfig) -> None:
+async def _wait_and_open_browser(
+    control_server: uvicorn.Server,
+    gateway_server: uvicorn.Server,
+    dashboard_url: str,
+) -> None:
+    """Open the dashboard only after both servers are listening."""
+    for _ in range(150):
+        if control_server.started and gateway_server.started:
+            webbrowser.open(dashboard_url)
+            return
+        if control_server.should_exit or gateway_server.should_exit:
+            return
+        await asyncio.sleep(0.1)
+
+
+async def _serve_dual_servers(
+    config: ChassisConfig,
+    *,
+    open_browser: bool = False,
+    dashboard_url: str = "",
+) -> None:
     control_app = create_app(config)
     control_app.state.gateway_active = True
     gateway_app = create_gateway_app(config, shared_app=control_app)
@@ -76,11 +96,18 @@ async def _serve_dual_servers(config: ChassisConfig) -> None:
 
     control_task = asyncio.create_task(control_server.serve())
     gateway_task = asyncio.create_task(gateway_server.serve())
+    browser_task: asyncio.Task[None] | None = None
+    if open_browser and dashboard_url:
+        browser_task = asyncio.create_task(
+            _wait_and_open_browser(control_server, gateway_server, dashboard_url)
+        )
     try:
         done, pending = await asyncio.wait(
             {control_task, gateway_task},
             return_when=asyncio.FIRST_COMPLETED,
         )
+        if browser_task is not None and not browser_task.done():
+            browser_task.cancel()
         control_server.should_exit = True
         gateway_server.should_exit = True
         for task in pending:
@@ -90,6 +117,8 @@ async def _serve_dual_servers(config: ChassisConfig) -> None:
             if exc is not None:
                 raise exc
     except BaseException:
+        if browser_task is not None and not browser_task.done():
+            browser_task.cancel()
         control_server.should_exit = True
         gateway_server.should_exit = True
         await asyncio.gather(control_task, gateway_task, return_exceptions=True)
@@ -135,14 +164,17 @@ def _cmd_start(args: argparse.Namespace) -> int:
     dashboard_url = f"http://{_format_url_host(config.app.host)}:{config.app.port}"
     gateway_url = f"http://{_format_url_host(config.gateway.host)}:{config.gateway.port}/v1"
 
-    if open_browser:
-        webbrowser.open(dashboard_url)
-
     print(f"Chassis control plane listening on {dashboard_url}")
     print(f"Chassis OpenAI gateway listening on {gateway_url}")
     print("Press Ctrl+C to stop.")
     try:
-        asyncio.run(_serve_dual_servers(config))
+        asyncio.run(
+            _serve_dual_servers(
+                config,
+                open_browser=open_browser,
+                dashboard_url=dashboard_url,
+            )
+        )
     except KeyboardInterrupt:
         print("\nChassis stopped.")
     finally:

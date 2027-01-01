@@ -8,10 +8,13 @@ BACKEND_DIR="$REPO_ROOT/apps/backend"
 FRONTEND_DIR="$REPO_ROOT/apps/frontend"
 
 REBUILD=0
+NO_OPEN=0
 CHASSIS_ARGS=()
 for arg in "$@"; do
   if [ "$arg" = "--rebuild" ]; then
     REBUILD=1
+  elif [ "$arg" = "--no-open" ]; then
+    NO_OPEN=1
   else
     CHASSIS_ARGS+=("$arg")
   fi
@@ -68,4 +71,17 @@ if [ "$NEEDS_FRONTEND_INSTALL" -eq 1 ] || [ "$NEEDS_FRONTEND_BUILD" -eq 1 ]; the
   fi
 fi
 
-exec uv run --no-sync --directory "$BACKEND_DIR" chassis "${CHASSIS_ARGS[@]}"
+HAS_SUBCOMMAND=0
+HAS_OPEN=0
+for arg in "${CHASSIS_ARGS[@]+"${CHASSIS_ARGS[@]}"}"; do
+  case "$arg" in
+    stop|status|version|-h|--help) HAS_SUBCOMMAND=1 ;;
+    --open) HAS_OPEN=1 ;;
+  esac
+done
+
+if [ "$NO_OPEN" -eq 0 ] && [ "$HAS_SUBCOMMAND" -eq 0 ] && [ "$HAS_OPEN" -eq 0 ]; then
+  CHASSIS_ARGS=("start" "--open" "${CHASSIS_ARGS[@]+"${CHASSIS_ARGS[@]}"}")
+fi
+
+exec uv run --no-sync --directory "$BACKEND_DIR" chassis "${CHASSIS_ARGS[@]+"${CHASSIS_ARGS[@]}"}"

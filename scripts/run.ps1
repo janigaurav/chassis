@@ -2,6 +2,7 @@
 # Installs or rebuilds local repo dependencies only when missing or outdated, then starts Chassis.
 param(
   [switch]$Rebuild,
+  [switch]$NoOpen,
   [Parameter(ValueFromRemainingArguments = $true)]
   [string[]]$ChassisArgs
 )
@@ -115,5 +116,12 @@ if ($needsFrontendInstall -or $needsFrontendBuild) {
   }
 }
 
-uv run --no-sync --directory $BackendDir chassis @ChassisArgs
+$subcommands = @("stop", "status", "version", "-h", "--help")
+$hasSubcommand = $ChassisArgs | Where-Object { $subcommands -contains $_ } | Select-Object -First 1
+$finalArgs = @($ChassisArgs)
+if (-not $NoOpen -and -not $hasSubcommand -and -not ($finalArgs -contains "--open")) {
+  $finalArgs = @("start", "--open") + $finalArgs
+}
+
+uv run --no-sync --directory $BackendDir chassis @finalArgs
 exit $LASTEXITCODE
