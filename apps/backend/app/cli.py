@@ -30,7 +30,10 @@ from app.main import create_app
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="chassis",
-        description="Chassis — Local-first LLM orchestrator for coding agents",
+        description=(
+            "Chassis: run coding agents on free cloud GPUs (Colab/Kaggle) or local models "
+            "(llama.cpp/Ollama) through one OpenAI-compatible gateway"
+        ),
     )
     parser.add_argument("--config", type=Path, default=None, help="Optional YAML config override")
 

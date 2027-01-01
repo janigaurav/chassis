@@ -1,8 +1,8 @@
 # Chassis
 
-Self-hosted, free-first LLM orchestrator and OpenAI-compatible gateway for coding agents. No mandatory subscription, no paid cloud GPU provisioning, no payment methods, and no telemetry.
+Run coding agents on free cloud GPUs (Colab/Kaggle) or local models (llama.cpp/Ollama) through one OpenAI-compatible gateway. No mandatory subscription, no paid cloud GPU provisioning, no payment methods, and no telemetry.
 
-Chassis binds a control plane (`http://127.0.0.1:8787`) and a unified OpenAI-compatible gateway (`http://127.0.0.1:4000/v1`) on localhost so coding agents stay pointed at one endpoint while you switch between local `llama.cpp` models and remote/Colab GPUs.
+Chassis runs a control plane (`http://127.0.0.1:8787`) and a unified OpenAI-compatible gateway (`http://127.0.0.1:4000/v1`) on your machine so coding agents stay pointed at one endpoint while you switch between cloud GPU notebooks, Hugging Face Router, `llama.cpp`, and Ollama. Colab and Kaggle notebook helpers are experimental and user-launched; free GPU availability is not guaranteed, and both platforms restrict persistent hosting on free runtimes.
 
 ## Quick Start
 

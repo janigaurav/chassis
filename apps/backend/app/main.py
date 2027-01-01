@@ -98,7 +98,10 @@ def create_app(config: ChassisConfig | None = None) -> FastAPI:
 
     app = FastAPI(
         title="Chassis",
-        description="Local-first LLM orchestrator and OpenAI-compatible gateway for coding agents.",
+        description=(
+            "Run coding agents on free cloud GPUs (Colab/Kaggle) or local models "
+            "(llama.cpp/Ollama) through one OpenAI-compatible gateway."
+        ),
         version=__version__,
         lifespan=lifespan,
     )
