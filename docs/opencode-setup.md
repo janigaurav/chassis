@@ -47,10 +47,10 @@ Chassis exposes a single OpenAI-compatible gateway at `http://127.0.0.1:4000/v1`
 
 ## Common Gotchas
 
-- **Use the Chassis local URL (`http://127.0.0.1:4000/v1`), not a Colab Cloudflare URL.** Put the `trycloudflare.com` URL and `colab_...` key inside Chassis under **Runtimes -> Remote OpenAI Endpoints**. Chassis injects the upstream key server-side and records local metrics.
-- **Parallel slots on Colab:** OpenCode sends a session-title request and the main turn simultaneously at startup. Keep `parallel` at `2` (the default) when generating Colab notebooks, or pass `--title` in CLI runs.
-- **MCP context overhead:** Large global MCP servers (dozens of tool schemas) consume a small 4B model's context window quickly. Disable unneeded MCP servers when targeting small local or Colab models.
-- **Qwen3.5 thinking mode:** Qwen3.5 enables thinking (`reasoning_content`) by default. For short non-streaming `max_tokens` budgets, pass `chat_template_kwargs: {"enable_thinking": false}` or give a larger output token budget.
+- Put the `trycloudflare.com` URL and `colab_...` key inside Chassis under **Runtimes -> Remote OpenAI Endpoints**, and point OpenCode at `http://127.0.0.1:4000/v1`. Chassis injects the upstream key server-side and tracks local metrics.
+- OpenCode sends a session-title request and the main turn at the same time on startup. Keep `parallel` at `2` (the default) when generating Colab or Kaggle notebooks, or pass `--title` in CLI runs.
+- Large global MCP servers (dozens of tool schemas) fill up a 4B model's context window fast. Disable extra MCP servers when running small local or Colab models.
+- Qwen3.5 turns on thinking (`reasoning_content`) by default. For short non-streaming `max_tokens` budgets, pass `chat_template_kwargs: {"enable_thinking": false}` or raise the token budget.
 
 ## Testing with curl
 
@@ -70,10 +70,10 @@ curl -sS http://127.0.0.1:4000/v1/chat/completions -H "Content-Type: application
 ## Using Hugging Face Inference Router
 
 1. In **Runtimes -> Remote OpenAI Endpoints**, click the **Hugging Face Router** preset (prefills `https://router.huggingface.co/v1`).
-2. Paste a fine-grained Hugging Face token with **Inference Providers** permission and save.
+2. Paste a fine-grained Hugging Face token with **Inference Providers** permission and save. Free HF accounts get $0/month in router credits (`HTTP 402`), so you need prepaid credits, HF PRO, or a third-party provider key (BYOK) attached in Hugging Face.
 3. Connect any registered model and set **Remote model ID** to a router model such as `Qwen/Qwen2.5-Coder-7B-Instruct`.
 4. Bind an alias and use `chassis/<alias>` in OpenCode.
 
 ## Pre-Stream Fallback Aliases
 
-In **API & Integrations**, each alias has an optional **Fallback alias** dropdown. If the primary alias is unloaded, unreachable, or times out before the first response byte, Chassis routes once to the fallback alias and sets the `X-Chassis-Fallback` response header while keeping the requested alias name in `"model"`. Fallback never triggers mid-stream.
+In **API & Integrations**, each alias has an optional **Fallback alias** dropdown. If the primary alias is unloaded, unreachable, or times out before the first response byte, Chassis routes once to the fallback alias and sets the `X-Chassis-Fallback` response header while keeping the requested alias name in `"model"`. Fallback never runs mid-stream.
