@@ -50,9 +50,9 @@ restore_if_missing ".local_api_key" "data/.local_api_key"
 restore_if_missing "local.yaml" "config/local.yaml"
 
 echo "Syncing backend dependencies..."
-(cd "$REPO_ROOT/apps/backend" && uv sync)
+(cd "$REPO_ROOT/apps/backend" && uv sync --inexact)
 
 echo "Rebuilding frontend dashboard..."
 (cd "$REPO_ROOT/apps/frontend" && npm install --no-audit --no-fund && npm run build)
 
-echo "Update complete. Start Chassis with: uv run --directory apps/backend chassis"
+echo "Update complete. Start Chassis with: ./scripts/run.sh"

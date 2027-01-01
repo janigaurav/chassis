@@ -71,17 +71,50 @@ if [ "$NEEDS_FRONTEND_INSTALL" -eq 1 ] || [ "$NEEDS_FRONTEND_BUILD" -eq 1 ]; the
   fi
 fi
 
-HAS_SUBCOMMAND=0
+ROOT_ARGS=()
+REST_ARGS=()
+i=0
+while [ "$i" -lt "${#CHASSIS_ARGS[@]}" ]; do
+  arg="${CHASSIS_ARGS[$i]}"
+  if [ "$arg" = "--config" ] && [ $((i + 1)) -lt "${#CHASSIS_ARGS[@]}" ]; then
+    ROOT_ARGS+=("$arg" "${CHASSIS_ARGS[$((i + 1))]}")
+    i=$((i + 2))
+    continue
+  fi
+  if [[ "$arg" == --config=* ]]; then
+    ROOT_ARGS+=("$arg")
+    i=$((i + 1))
+    continue
+  fi
+  REST_ARGS+=("$arg")
+  i=$((i + 1))
+done
+
+HAS_OTHER_SUBCOMMAND=0
+HAS_START=0
 HAS_OPEN=0
-for arg in "${CHASSIS_ARGS[@]+"${CHASSIS_ARGS[@]}"}"; do
+for arg in "${REST_ARGS[@]+"${REST_ARGS[@]}"}"; do
   case "$arg" in
-    stop|status|version|-h|--help) HAS_SUBCOMMAND=1 ;;
+    stop|status|version|-h|--help) HAS_OTHER_SUBCOMMAND=1 ;;
+    start) HAS_START=1 ;;
     --open) HAS_OPEN=1 ;;
   esac
 done
 
-if [ "$NO_OPEN" -eq 0 ] && [ "$HAS_SUBCOMMAND" -eq 0 ] && [ "$HAS_OPEN" -eq 0 ]; then
-  CHASSIS_ARGS=("start" "--open" "${CHASSIS_ARGS[@]+"${CHASSIS_ARGS[@]}"}")
+FINAL_ARGS=("${ROOT_ARGS[@]+"${ROOT_ARGS[@]}"}")
+if [ "$HAS_OTHER_SUBCOMMAND" -eq 1 ]; then
+  FINAL_ARGS+=("${REST_ARGS[@]+"${REST_ARGS[@]}"}")
+elif [ "$HAS_START" -eq 1 ]; then
+  FINAL_ARGS+=("${REST_ARGS[@]+"${REST_ARGS[@]}"}")
+  if [ "$NO_OPEN" -eq 0 ] && [ "$HAS_OPEN" -eq 0 ]; then
+    FINAL_ARGS+=("--open")
+  fi
+else
+  FINAL_ARGS+=("start")
+  if [ "$NO_OPEN" -eq 0 ] && [ "$HAS_OPEN" -eq 0 ]; then
+    FINAL_ARGS+=("--open")
+  fi
+  FINAL_ARGS+=("${REST_ARGS[@]+"${REST_ARGS[@]}"}")
 fi
 
-exec uv run --no-sync --directory "$BACKEND_DIR" chassis "${CHASSIS_ARGS[@]+"${CHASSIS_ARGS[@]}"}"
+exec uv run --no-sync --directory "$BACKEND_DIR" chassis "${FINAL_ARGS[@]+"${FINAL_ARGS[@]}"}"

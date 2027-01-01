@@ -36,6 +36,9 @@ if ($branch -eq "HEAD") {
 
 Write-Host "Pulling latest commits from origin/$branch..."
 git pull --ff-only origin $branch
+if ($LASTEXITCODE -ne 0) {
+  exit $LASTEXITCODE
+}
 
 # Restore any missing user state file from backup
 $restoreMap = @{
@@ -55,7 +58,10 @@ foreach ($entry in $restoreMap.GetEnumerator()) {
 Write-Host "Syncing backend dependencies..."
 Push-Location (Join-Path $RepoRoot "apps\backend")
 try {
-  uv sync
+  uv sync --inexact
+  if ($LASTEXITCODE -ne 0) {
+    exit $LASTEXITCODE
+  }
 } finally {
   Pop-Location
 }
@@ -64,9 +70,15 @@ Write-Host "Rebuilding frontend dashboard..."
 Push-Location (Join-Path $RepoRoot "apps\frontend")
 try {
   npm.cmd install --no-audit --no-fund
+  if ($LASTEXITCODE -ne 0) {
+    exit $LASTEXITCODE
+  }
   npm.cmd run build
+  if ($LASTEXITCODE -ne 0) {
+    exit $LASTEXITCODE
+  }
 } finally {
   Pop-Location
 }
 
-Write-Host "Update complete. Start Chassis with: uv run --directory apps/backend chassis"
+Write-Host "Update complete. Start Chassis with: .\scripts\run.ps1"

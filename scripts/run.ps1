@@ -9,6 +9,18 @@ param(
 
 $ErrorActionPreference = "Stop"
 
+$filteredArgs = @()
+foreach ($arg in $ChassisArgs) {
+  if ($arg -ieq "--rebuild") {
+    $Rebuild = $true
+  } elseif ($arg -ieq "--no-open") {
+    $NoOpen = $true
+  } else {
+    $filteredArgs += $arg
+  }
+}
+$ChassisArgs = $filteredArgs
+
 $RepoRoot = Resolve-Path (Join-Path $PSScriptRoot "..")
 $BackendDir = Join-Path $RepoRoot "apps\backend"
 $FrontendDir = Join-Path $RepoRoot "apps\frontend"
@@ -116,11 +128,44 @@ if ($needsFrontendInstall -or $needsFrontendBuild) {
   }
 }
 
-$subcommands = @("stop", "status", "version", "-h", "--help")
-$hasSubcommand = $ChassisArgs | Where-Object { $subcommands -contains $_ } | Select-Object -First 1
-$finalArgs = @($ChassisArgs)
-if (-not $NoOpen -and -not $hasSubcommand -and -not ($finalArgs -contains "--open")) {
-  $finalArgs = @("start", "--open") + $finalArgs
+$rootArgs = @()
+$restArgs = @()
+$i = 0
+while ($i -lt $ChassisArgs.Count) {
+  $arg = $ChassisArgs[$i]
+  if ($arg -eq "--config" -and ($i + 1) -lt $ChassisArgs.Count) {
+    $rootArgs += $arg
+    $rootArgs += $ChassisArgs[$i + 1]
+    $i += 2
+    continue
+  }
+  if ($arg -like "--config=*") {
+    $rootArgs += $arg
+    $i += 1
+    continue
+  }
+  $restArgs += $arg
+  $i += 1
+}
+
+$otherSubcommands = @("stop", "status", "version", "-h", "--help")
+$hasOtherSubcommand = $restArgs | Where-Object { $otherSubcommands -contains $_ } | Select-Object -First 1
+$hasStart = $restArgs -contains "start"
+
+$finalArgs = @($rootArgs)
+if ($hasOtherSubcommand) {
+  $finalArgs += $restArgs
+} elseif ($hasStart) {
+  $finalArgs += $restArgs
+  if (-not $NoOpen -and -not ($restArgs -contains "--open")) {
+    $finalArgs += "--open"
+  }
+} else {
+  $finalArgs += "start"
+  if (-not $NoOpen -and -not ($restArgs -contains "--open")) {
+    $finalArgs += "--open"
+  }
+  $finalArgs += $restArgs
 }
 
 uv run --no-sync --directory $BackendDir chassis @finalArgs
