@@ -25,6 +25,11 @@ dev = [
     "ruff>=0.8.0",
 ]
 
+[project.urls]
+Homepage = "https://github.com/janigaurav/chassis"
+Repository = "https://github.com/janigaurav/chassis"
+Issues = "https://github.com/janigaurav/chassis/issues"
+
 [project.scripts]
 chassis = "app.cli:main"
 

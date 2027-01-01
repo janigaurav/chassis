@@ -150,6 +150,16 @@ export function Layout({
         <div className="mt-auto hidden md:block px-5 py-4 border-t border-[#e2dfd7] text-xs text-[#5a606b] space-y-1">
           <p className="font-mono text-[#16181d]">{controlPlaneAddress}</p>
           <p>{externalAccess ? "Custom binding." : "Localhost only."}</p>
+          <p className="pt-1">
+            <a
+              href="https://github.com/janigaurav/chassis"
+              target="_blank"
+              rel="noreferrer"
+              className="text-[#0f766e] hover:underline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#0f766e]"
+            >
+              github.com/janigaurav/chassis
+            </a>
+          </p>
         </div>
       </aside>
 
