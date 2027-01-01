@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { InfoTip } from "../components/InfoTip";
 import { fetchSystemMetrics } from "../services/api";
 import type { GatewayRequestItem, SystemMetrics } from "../types/system";
 import { formatBytes, formatUptime } from "../utils/format";
@@ -218,7 +219,13 @@ export function MonitoringPage() {
             </article>
 
             <article className="rounded border border-[#e2dfd7] bg-white p-4">
-              <p className="text-xs text-[#5a606b]">Avg TTFT (SSE)</p>
+              <div className="flex items-center gap-1.5">
+                <p className="text-xs text-[#5a606b]">Avg TTFT (SSE)</p>
+                <InfoTip
+                  label="Avg TTFT"
+                  text="Time to First Token: how long a streamed request waits before the first token arrives."
+                />
+              </div>
               <p className="mt-1 font-mono text-2xl font-semibold text-[#16181d]">
                 {formatMs(summary.avg_ttft_ms)}
               </p>

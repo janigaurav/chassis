@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { InfoTip } from "../components/InfoTip";
 import {
   cancelModelDownload,
   deleteModel,
@@ -326,9 +327,15 @@ export function ModelsPage({
           className="border-t border-[#f0ede6] pt-4 flex flex-col md:flex-row gap-3 md:items-end"
         >
           <div className="flex-1">
-            <label htmlFor="models-ini-path" className="block text-xs font-medium text-[#424852]">
-              llama.cpp Presets File (models.ini)
-            </label>
+            <div className="flex items-center gap-1.5">
+              <label htmlFor="models-ini-path" className="block text-xs font-medium text-[#424852]">
+                llama.cpp Presets File (models.ini)
+              </label>
+              <InfoTip
+                label="models.ini Presets"
+                text="Optional llama.cpp config file storing per-model flags like context size, GPU layers, KV cache, and sampling defaults."
+              />
+            </div>
             <input
               id="models-ini-path"
               type="text"

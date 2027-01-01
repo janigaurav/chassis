@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import { InfoTip } from "../components/InfoTip";
 import {
   checkRuntimeHealth,
   detectRuntimes,
@@ -539,9 +540,15 @@ export function RuntimesPage({
               </div>
 
               <div>
-                <label htmlFor="launch-ctx" className="block text-sm font-medium text-[#2d323b]">
-                  Context Size
-                </label>
+                <div className="flex items-center gap-1.5">
+                  <label htmlFor="launch-ctx" className="block text-sm font-medium text-[#2d323b]">
+                    Context Size
+                  </label>
+                  <InfoTip
+                    label="Context Size"
+                    text="Maximum prompt + reply token window (-c). Larger values use more VRAM; 8192 to 16384 is typical for 4 GB GPUs."
+                  />
+                </div>
                 <input
                   id="launch-ctx"
                   type="number"
@@ -554,9 +561,15 @@ export function RuntimesPage({
               </div>
 
               <div>
-                <label htmlFor="launch-parallel" className="block text-sm font-medium text-[#2d323b]">
-                  Parallel Slots
-                </label>
+                <div className="flex items-center gap-1.5">
+                  <label htmlFor="launch-parallel" className="block text-sm font-medium text-[#2d323b]">
+                    Parallel Slots
+                  </label>
+                  <InfoTip
+                    label="Parallel Slots"
+                    text="Concurrent request slots (-np) sharing the context window. Use 2 for OpenCode so background title requests do not wait."
+                  />
+                </div>
                 <input
                   id="launch-parallel"
                   type="number"

@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
+import { InfoTip } from "../components/InfoTip";
 import {
   activateAlias,
   configureOpenCode,
@@ -378,7 +379,13 @@ export function IntegrationsPage({
           onSubmit={handleCreateAlias}
           className="rounded border border-[#e2dfd7] bg-white p-5 space-y-4"
         >
-          <h2 className="text-sm font-semibold text-[#16181d]">Create Model Alias</h2>
+          <div className="flex items-center gap-1.5">
+            <h2 className="text-sm font-semibold text-[#16181d]">Create Model Alias</h2>
+            <InfoTip
+              label="Model Aliases"
+              text="Stable model names (like coding-fast) used in OpenCode. Swap or fall back between local and cloud models here without editing agent config."
+            />
+          </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label htmlFor="alias-name" className="block text-xs font-medium text-[#2d323b]">
@@ -425,10 +432,14 @@ export function IntegrationsPage({
       </section>
 
       <section className="rounded border border-[#e2dfd7] bg-white overflow-hidden">
-        <div className="px-5 py-3 border-b border-[#e2dfd7]">
+        <div className="px-5 py-3 border-b border-[#e2dfd7] flex items-center gap-1.5">
           <h2 className="text-sm font-semibold text-[#16181d]">
             Model Aliases ({aliases.length})
           </h2>
+          <InfoTip
+            label="Alias Routing & Fallback"
+            text="Gateway requests for an alias route to its active model, auto-start eligible local models on demand, or fall back once before streaming if configured."
+          />
         </div>
         {aliases.length === 0 ? (
           <p className="p-5 text-sm text-[#5a606b]">
@@ -564,7 +575,13 @@ export function IntegrationsPage({
             <div className="rounded border border-[#cfe0dc] bg-[#f4f9f7] p-4 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <h3 className="text-xs font-semibold text-[#0f766e]">One-click OpenCode setup</h3>
+                  <div className="flex items-center gap-1.5">
+                    <h3 className="text-xs font-semibold text-[#0f766e]">One-click OpenCode setup</h3>
+                    <InfoTip
+                      label="One-click OpenCode setup"
+                      text="Safely merges provider.chassis into opencode.json with your local API key while keeping other providers and MCP servers intact."
+                    />
+                  </div>
                   <p className="text-xs text-[#2d4a44]">
                     Merges <span className="font-mono">provider.chassis</span> and your local API
                     key into <span className="font-mono">opencode.json</span> (saves a{" "}

@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from "react";
+import { InfoTip } from "../components/InfoTip";
 import {
   generateColabNotebook,
   type ColabNotebookResponse,
@@ -146,6 +147,10 @@ export function ColabNotebookSection({ onGenerated }: ColabNotebookSectionProps)
             <span className="rounded border border-[#d6d2c9] bg-[#f7f6f2] px-2 py-0.5 font-mono text-[11px] font-medium text-[#5a606b]">
               Experimental
             </span>
+            <InfoTip
+              label="Cloud GPU Notebooks"
+              text="Generates a self-contained notebook that runs llama-server on a temporary Colab or Kaggle GPU and exposes it over a Cloudflare Quick Tunnel."
+            />
           </div>
           <div
             role="group"

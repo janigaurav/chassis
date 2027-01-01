@@ -130,5 +130,11 @@ describe("IntegrationsPage alias switching", () => {
       );
     });
     expect(onRefresh).toHaveBeenCalledTimes(2);
+
+    const helpBtn = screen.getByRole("button", { name: "Help: Model Aliases" });
+    fireEvent.click(helpBtn);
+    expect(screen.getByRole("tooltip")).toHaveTextContent(/Stable model names/i);
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
   });
 });
