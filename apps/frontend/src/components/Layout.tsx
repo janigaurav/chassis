@@ -91,7 +91,7 @@ export function Layout({
 }: LayoutProps) {
   return (
     <div className="min-h-screen flex flex-col md:flex-row bg-[#f7f6f2] text-[#16181d]">
-      <aside className="w-full md:w-64 shrink-0 border-b md:border-b-0 md:border-r border-[#e2dfd7] bg-[#fdfcfa] flex flex-col">
+      <aside className="w-full md:w-64 shrink-0 md:sticky md:top-0 md:h-screen md:overflow-y-auto border-b md:border-b-0 md:border-r border-[#e2dfd7] bg-[#fdfcfa] flex flex-col">
         <div className="px-5 py-4 border-b border-[#e2dfd7] flex items-center justify-between md:block">
           <div className="flex items-center gap-2.5">
             <span className="inline-flex h-7 w-7 items-center justify-center rounded border border-[#cfd5d2] bg-[#eef5f3] font-mono text-xs font-semibold text-[#0f766e]">
