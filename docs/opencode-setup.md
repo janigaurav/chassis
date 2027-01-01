@@ -59,3 +59,21 @@ Replace `<YOUR_LOCAL_API_KEY>` and `<alias>` (use `curl.exe` in Windows PowerShe
 ```bash
 curl -sS http://127.0.0.1:4000/v1/chat/completions -H "Content-Type: application/json" -H "Authorization: Bearer <YOUR_LOCAL_API_KEY>" -d '{"model":"<alias>","messages":[{"role":"user","content":"Write a Python add(a, b) function."}],"stream":true}'
 ```
+
+## Using Ollama Through Chassis
+
+1. Start Ollama locally (`ollama serve`) and pull a model (for example `ollama pull qwen2.5-coder:7b`).
+2. In **Runtimes -> Ollama (Local Server)**, click **Sync Ollama models**.
+3. Pick the model and click **Connect Ollama**. Chassis connects to `http://127.0.0.1:11434` without starting or stopping your Ollama process.
+4. Create and activate an alias in **API & Integrations**. OpenCode keeps using `http://127.0.0.1:4000/v1`.
+
+## Using Hugging Face Inference Router
+
+1. In **Runtimes -> Remote OpenAI Endpoints**, click the **Hugging Face Router** preset (prefills `https://router.huggingface.co/v1`).
+2. Paste a fine-grained Hugging Face token with **Inference Providers** permission and save.
+3. Connect any registered model and set **Remote model ID** to a router model such as `Qwen/Qwen2.5-Coder-7B-Instruct`.
+4. Bind an alias and use `chassis/<alias>` in OpenCode.
+
+## Pre-Stream Fallback Aliases
+
+In **API & Integrations**, each alias has an optional **Fallback alias** dropdown. If the primary alias is unloaded, unreachable, or times out before the first response byte, Chassis routes once to the fallback alias and sets the `X-Chassis-Fallback` response header while keeping the requested alias name in `"model"`. Fallback never triggers mid-stream.

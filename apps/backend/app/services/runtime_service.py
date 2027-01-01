@@ -31,6 +31,7 @@ from app.runtimes.base import (
     format_http_endpoint,
 )
 from app.runtimes.llama_cpp import LlamaCppAdapter
+from app.runtimes.ollama import OLLAMA_RUNTIME_TYPE, OllamaAdapter, normalize_ollama_endpoint
 from app.runtimes.remote_openai import (
     REMOTE_RUNTIME_TYPE,
     RemoteOpenAIAdapter,
@@ -196,6 +197,10 @@ class RuntimeManager:
             configured_executable=config.runtimes.llama_cpp.executable,
             logs_dir=config.logs_dir,
         )
+        self.ollama = OllamaAdapter(
+            endpoint=config.runtimes.ollama.endpoint,
+            logs_dir=config.logs_dir,
+        )
         self.remote_openai = RemoteOpenAIAdapter(logs_dir=config.logs_dir)
         self._last_info: dict[str, RuntimeInfo] = {}
         self._recovery_by_runtime: dict[str, _RecoveryState] = {}
@@ -214,6 +219,8 @@ class RuntimeManager:
     def _adapter_for(self, runtime_type: str) -> RuntimeAdapter:
         if runtime_type == "llama.cpp":
             return self.llama_cpp
+        if runtime_type == OLLAMA_RUNTIME_TYPE:
+            return self.ollama
         if runtime_type == REMOTE_RUNTIME_TYPE:
             return self.remote_openai
         raise RuntimeServiceError(
@@ -277,6 +284,31 @@ class RuntimeManager:
         else:
             row.value_json = cleaned
 
+    def _ensure_ollama_handle(
+        self,
+        db: Session,
+        instance: RuntimeInstance,
+        runtime: Runtime | None = None,
+    ) -> None:
+        if self.ollama.get_handle(instance.id) is not None:
+            return
+        rt = runtime or db.get(Runtime, instance.runtime_id)
+        endpoint = (instance.config_json or {}).get("endpoint") or (
+            rt.endpoint if rt is not None else self.config.runtimes.ollama.endpoint
+        )
+        if not endpoint:
+            return
+        self.ollama.register_handle(
+            instance_id=instance.id,
+            runtime_id=instance.runtime_id,
+            model_id=instance.model_id,
+            endpoint=str(endpoint),
+            state=RuntimeState(instance.status)
+            if instance.status in RuntimeState._value2member_map_
+            else RuntimeState.STOPPED,
+            started_at=instance.started_at,
+        )
+
     def get_instance_endpoint(self, db: Session, instance: RuntimeInstance) -> str | None:
         runtime = db.get(Runtime, instance.runtime_id)
         if runtime is None:
@@ -285,6 +317,12 @@ class RuntimeManager:
             self._ensure_remote_handle(db, instance, runtime)
             handle = self.remote_openai.get_handle(instance.id)
             if instance.status in _ACTIVE_STATES and handle is not None:
+                return handle.endpoint
+            return runtime.endpoint
+        if runtime.type == OLLAMA_RUNTIME_TYPE:
+            self._ensure_ollama_handle(db, instance, runtime)
+            handle = self.ollama.get_handle(instance.id)
+            if handle is not None:
                 return handle.endpoint
             return runtime.endpoint
         adapter = self._adapter_for(runtime.type)
@@ -441,7 +479,118 @@ class RuntimeManager:
 
         db.commit()
         db.refresh(runtime)
+
+        ollama_enabled = _persisted_bool(
+            self._get_persisted_setting(
+                db,
+                "runtimes.ollama.enabled",
+                self.config.runtimes.ollama.enabled,
+            ),
+            self.config.runtimes.ollama.enabled,
+        )
+        if ollama_enabled:
+            ollama_endpoint = normalize_ollama_endpoint(
+                str(
+                    self._get_persisted_setting(
+                        db,
+                        "runtimes.ollama.endpoint",
+                        self.config.runtimes.ollama.endpoint,
+                    )
+                )
+            )
+            self.ollama.set_endpoint(ollama_endpoint)
+            ollama_info = self.ollama.detect()
+            self._last_info["Ollama"] = ollama_info
+            ollama_status = (
+                RuntimeState.DISCOVERED.value if ollama_info.available else "unavailable"
+            )
+            existing_ollama = db.execute(
+                select(Runtime).where(Runtime.type == OLLAMA_RUNTIME_TYPE)
+            ).scalar_one_or_none()
+            if existing_ollama is None:
+                db.add(
+                    Runtime(
+                        name="Ollama",
+                        type=OLLAMA_RUNTIME_TYPE,
+                        version=ollama_info.version,
+                        executable_path=None,
+                        endpoint=ollama_endpoint,
+                        status=ollama_status,
+                        managed=False,
+                    )
+                )
+            else:
+                existing_ollama.version = ollama_info.version
+                existing_ollama.endpoint = ollama_endpoint
+                existing_ollama.status = ollama_status
+            db.commit()
+
         return self.list_runtimes(db)
+
+    def list_ollama_models(self, db: Session) -> dict[str, Any]:
+        endpoint = normalize_ollama_endpoint(
+            str(
+                self._get_persisted_setting(
+                    db,
+                    "runtimes.ollama.endpoint",
+                    self.config.runtimes.ollama.endpoint,
+                )
+            )
+        )
+        self.ollama.set_endpoint(endpoint)
+        info = self.ollama.detect()
+        if not info.available:
+            return {"endpoint": endpoint, "available": False, "version": None, "models": []}
+        return {
+            "endpoint": endpoint,
+            "available": True,
+            "version": info.version,
+            "models": self.ollama.list_models(endpoint),
+        }
+
+    def sync_ollama_models(self, db: Session) -> dict[str, Any]:
+        payload = self.list_ollama_models(db)
+        if not payload["available"]:
+            raise RuntimeServiceError(
+                f"Ollama is not reachable at {payload['endpoint']}.",
+                code="runtime_not_installed",
+            )
+        synced: list[dict[str, Any]] = []
+        for entry in payload["models"]:
+            tag = entry["name"]
+            existing = db.execute(
+                select(Model).where(Model.provider == "ollama", Model.name == tag)
+            ).scalar_one_or_none()
+            if existing is None:
+                row = Model(
+                    name=tag,
+                    provider="ollama",
+                    repository=None,
+                    filename=tag,
+                    local_path=None,
+                    format="Ollama",
+                    quantization=entry.get("quantization"),
+                    architecture=entry.get("family"),
+                    parameters=entry.get("parameters"),
+                    file_size_bytes=entry.get("size_bytes"),
+                    download_status="completed",
+                )
+                db.add(row)
+                db.flush()
+                synced.append({"id": row.id, "name": row.name})
+            else:
+                existing.quantization = entry.get("quantization")
+                existing.architecture = entry.get("family")
+                existing.parameters = entry.get("parameters")
+                existing.file_size_bytes = entry.get("size_bytes")
+                existing.download_status = "completed"
+                synced.append({"id": existing.id, "name": existing.name})
+        db.commit()
+        return {
+            "endpoint": payload["endpoint"],
+            "synced_count": len(synced),
+            "models": synced,
+        }
 
     def _get_runtime_info(self, runtime: Runtime) -> RuntimeInfo | None:
         if runtime.type == REMOTE_RUNTIME_TYPE:
@@ -458,6 +607,10 @@ class RuntimeManager:
             return cached
         if runtime.type == "llama.cpp":
             info = self.llama_cpp.detect()
+            self._last_info[runtime.name] = info
+            return info
+        if runtime.type == OLLAMA_RUNTIME_TYPE:
+            info = self.ollama.detect()
             self._last_info[runtime.name] = info
             return info
         return None
@@ -501,7 +654,13 @@ class RuntimeManager:
         }
 
     def list_runtimes(self, db: Session) -> list[dict[str, Any]]:
-        runtimes = db.execute(select(Runtime).order_by(Runtime.name)).scalars().all()
+        runtimes = sorted(
+            db.execute(select(Runtime)).scalars().all(),
+            key=lambda rt: (
+                0 if rt.type == "llama.cpp" else (1 if rt.type == OLLAMA_RUNTIME_TYPE else 2),
+                rt.name.lower(),
+            ),
+        )
         if not runtimes:
             return []
 
@@ -679,6 +838,8 @@ class RuntimeManager:
         runtime_type = runtime.type if runtime is not None else "llama.cpp"
         if runtime is not None and runtime.type == REMOTE_RUNTIME_TYPE:
             self._ensure_remote_handle(db, instance, runtime)
+        elif runtime is not None and runtime.type == OLLAMA_RUNTIME_TYPE:
+            self._ensure_ollama_handle(db, instance, runtime)
         try:
             adapter = self._adapter_for(runtime_type)
         except RuntimeServiceError:
@@ -763,6 +924,8 @@ class RuntimeManager:
             raise RuntimeServiceError(f"Runtime '{runtime_id}' not found", code="runtime_not_found")
         if runtime.type == REMOTE_RUNTIME_TYPE:
             return self._start_remote_instance(db, runtime, params)
+        if runtime.type == OLLAMA_RUNTIME_TYPE:
+            return self._start_ollama_instance(db, runtime, params)
         if runtime.type != "llama.cpp":
             raise RuntimeServiceError(
                 f"Runtime type '{runtime.type}' is not supported.",
@@ -1084,6 +1247,78 @@ class RuntimeManager:
 
         try:
             handle = self.remote_openai.start(launch_cfg)
+        except ChassisError as exc:
+            instance.status = RuntimeState.FAILED.value
+            instance.last_error = exc.message
+            db.commit()
+            raise
+
+        instance.started_at = handle.started_at
+        instance.status = handle.state.value
+        instance.last_error = None
+        db.commit()
+        db.refresh(instance)
+        return self._serialize_instance(db, instance, model.name)
+
+    def _start_ollama_instance(
+        self,
+        db: Session,
+        runtime: Runtime,
+        params: StartRuntimeParams,
+    ) -> dict[str, Any]:
+        endpoint = normalize_ollama_endpoint(
+            runtime.endpoint or self.config.runtimes.ollama.endpoint
+        )
+        model = db.get(Model, params.model_id)
+        if model is None:
+            raise RuntimeServiceError(
+                f"Model '{params.model_id}' not found",
+                code="model_not_found",
+            )
+        target_name = (params.remote_model_name or model.name).strip()
+        active_instances = db.execute(
+            select(RuntimeInstance).where(
+                RuntimeInstance.runtime_id == runtime.id,
+                RuntimeInstance.status.in_(_ACTIVE_STATES),
+            )
+        ).scalars().all()
+        if active_instances:
+            if not params.replace_active:
+                raise RuntimeServiceError(
+                    "Another instance is already active on Ollama. Stop it first.",
+                    code="runtime_already_active",
+                )
+            for active in active_instances:
+                self.stop_instance(db, runtime.id, active.id)
+
+        instance_id = str(uuid4())
+        config_snapshot = {
+            "preset_name": params.preset_name,
+            "remote_model_name": target_name,
+            "endpoint": endpoint,
+        }
+        launch_cfg = RuntimeLaunchConfig(
+            instance_id=instance_id,
+            runtime_id=runtime.id,
+            model_id=model.id,
+            model_path=None,
+            host="",
+            port=0,
+            endpoint=endpoint,
+            model_name=target_name,
+        )
+        instance = RuntimeInstance(
+            id=instance_id,
+            runtime_id=runtime.id,
+            model_id=model.id,
+            status=RuntimeState.STARTING.value,
+            config_json=config_snapshot,
+        )
+        db.add(instance)
+        db.commit()
+
+        try:
+            handle = self.ollama.start(launch_cfg)
         except ChassisError as exc:
             instance.status = RuntimeState.FAILED.value
             instance.last_error = exc.message

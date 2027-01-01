@@ -16,6 +16,7 @@ from app.models.model import Model
 from app.models.runtime import Runtime, RuntimeInstance
 from app.models.setting import Setting
 from app.runtimes.base import RuntimeState
+from app.runtimes.ollama import OLLAMA_RUNTIME_TYPE
 from app.runtimes.remote_openai import REMOTE_RUNTIME_TYPE
 from app.services.runtime_service import RuntimeManager, StartRuntimeParams
 
@@ -408,7 +409,11 @@ def activate_alias(
     if ready_instance is None:
         model = db.get(Model, row.model_id)
         target_runtime: Runtime | None = None
-        if model is not None and model.local_path:
+        if model is not None and model.provider == "ollama":
+            target_runtime = db.execute(
+                select(Runtime).where(Runtime.type == OLLAMA_RUNTIME_TYPE)
+            ).scalar_one_or_none()
+        if target_runtime is None and model is not None and model.local_path:
             target_runtime = db.execute(
                 select(Runtime).where(Runtime.type == "llama.cpp")
             ).scalar_one_or_none()
@@ -541,7 +546,7 @@ def resolve_alias_target(
         )
 
     upstream_model_name = model.name
-    if runtime.type == REMOTE_RUNTIME_TYPE:
+    if runtime.type in (REMOTE_RUNTIME_TYPE, OLLAMA_RUNTIME_TYPE):
         configured = (instance.config_json or {}).get("remote_model_name")
         if isinstance(configured, str) and configured.strip():
             upstream_model_name = configured.strip()

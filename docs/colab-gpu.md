@@ -1,6 +1,6 @@
-# Free Google Colab GPU Setup (Experimental)
+# Free Google Colab & Kaggle GPU Setup (Experimental)
 
-> **Experimental:** Google Colab's free managed runtimes prohibit web-service/remote-hosting use without compute units and can be reclaimed without warning. Chassis keeps this generator as an optional, user-launched helper for personal interactive work rather than a core dependency. Kaggle free notebooks are outside Chassis's remote LLM-serving scope.
+> **Experimental:** Google Colab's free managed runtimes prohibit web-service/remote-hosting use without compute units and can be reclaimed without warning. Kaggle warns against running persistent LLM serving or inference APIs on free notebooks. Chassis keeps these notebook generators as optional, user-launched helpers for personal interactive work rather than core dependencies.
 
 Google Colab has no provisioning API, so Chassis generates a self-contained one-cell `.ipynb` notebook that you upload and run manually. It starts `llama-server` with an API key behind a free Cloudflare Quick Tunnel and prints connection details for Chassis.
 
@@ -20,7 +20,15 @@ Google Colab has no provisioning API, so Chassis generates a self-contained one-
    - Logs are written to `/content/chassis-colab/logs/`; the tail of `llama-server.log` prints in the cell if the server exits early.
 6. Copy `CHASSIS_ENDPOINT` from the cell output into **Runtimes -> Remote OpenAI Endpoints** (the generated API key is prefilled), save the runtime, connect a registered model using `CHASSIS_MODEL_ID`, and verify with **Check health** or **Quick Completion Check**.
 
-Direct API: `POST /api/v1/runtimes/colab/notebook`.
+Direct API: `POST /api/v1/runtimes/colab/notebook` (pass `"target": "kaggle"` for the experimental Kaggle notebook).
+
+## Kaggle Mode (Experimental)
+
+Switch the platform toggle in **Runtimes** from **Google Colab** to **Kaggle** to generate `chassis-kaggle-<model>.ipynb`.
+
+- Reuses the same `llama.cpp` + Cloudflare Quick Tunnel script with `/kaggle/working/chassis-kaggle` storage and a `kaggle_...` API key prefix.
+- In Kaggle, open **Settings -> Accelerator** and choose **GPU T4 x2** or **GPU P100**, and turn **Internet** **On** before running the cell.
+- Kaggle has warned against persistent LLM serving APIs on free notebooks; sessions can stop without warning and account limits apply. Stop the session when done.
 
 ## Hardware & Measured Throughput
 

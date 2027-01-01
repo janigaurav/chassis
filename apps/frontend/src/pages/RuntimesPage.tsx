@@ -16,6 +16,7 @@ import type {
 } from "../types/system";
 import { ColabNotebookSection, type GeneratedColabNotebook } from "./ColabNotebookSection";
 import { HardwarePage } from "./HardwarePage";
+import { OllamaSection } from "./OllamaSection";
 import { RemoteRuntimesSection } from "./RemoteRuntimesSection";
 
 interface RuntimesPageProps {
@@ -45,7 +46,7 @@ export function RuntimesPage({
   onRefresh,
   onOpenLogs,
 }: RuntimesPageProps) {
-  const llama = runtimes.find((rt) => rt.type === "llama.cpp") ?? runtimes[0] ?? null;
+  const llama = runtimes.find((rt) => rt.type === "llama.cpp") ?? null;
 
   const [selectedModelId, setSelectedModelId] = useState<string>("");
   const [selectedPresetName, setSelectedPresetName] = useState<string>("");
@@ -695,6 +696,8 @@ export function RuntimesPage({
           </form>
         </div>
       )}
+
+      <OllamaSection runtimes={runtimes} models={models} onRefresh={onRefresh} />
 
       <ColabNotebookSection onGenerated={setColabPrefill} />
 

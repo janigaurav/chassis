@@ -126,6 +126,28 @@ def detect_runtimes(
     return {"runtimes": manager.detect_runtimes(db)}
 
 
+@router.get("/ollama/models")
+def list_ollama_models_endpoint(
+    db: Annotated[Session, Depends(get_db)],
+    manager: Annotated[RuntimeManager, Depends(get_runtime_manager)],
+) -> dict[str, Any]:
+    try:
+        return manager.list_ollama_models(db)
+    except ChassisError as exc:
+        raise _translate_runtime_error(exc) from exc
+
+
+@router.post("/ollama/sync-models")
+def sync_ollama_models_endpoint(
+    db: Annotated[Session, Depends(get_db)],
+    manager: Annotated[RuntimeManager, Depends(get_runtime_manager)],
+) -> dict[str, Any]:
+    try:
+        return manager.sync_ollama_models(db)
+    except ChassisError as exc:
+        raise _translate_runtime_error(exc) from exc
+
+
 @router.post("/remote")
 def register_remote_runtime(
     payload: RegisterRemoteRuntimeRequest,

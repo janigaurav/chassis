@@ -22,4 +22,13 @@ def temp_repo_root(tmp_path: Path) -> Path:
 
 @pytest.fixture()
 def test_config(temp_repo_root: Path) -> ChassisConfig:
-    return load_config(repo_root=temp_repo_root)
+    cfg = load_config(repo_root=temp_repo_root)
+    return cfg.model_copy(
+        update={
+            "runtimes": cfg.runtimes.model_copy(
+                update={
+                    "ollama": cfg.runtimes.ollama.model_copy(update={"enabled": False}),
+                }
+            )
+        }
+    )

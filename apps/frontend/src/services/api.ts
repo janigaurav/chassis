@@ -203,6 +203,33 @@ export function detectRuntimes(): Promise<{ runtimes: RuntimeItem[] }> {
   });
 }
 
+export interface OllamaModelInfo {
+  name: string;
+  size_bytes: number | null;
+  quantization: string | null;
+  parameters: string | null;
+  family: string | null;
+}
+
+export function fetchOllamaModels(): Promise<{
+  endpoint: string;
+  available: boolean;
+  version: string | null;
+  models: OllamaModelInfo[];
+}> {
+  return requestJson("/api/v1/runtimes/ollama/models");
+}
+
+export function syncOllamaModels(): Promise<{
+  endpoint: string;
+  synced_count: number;
+  models: { id: string; name: string }[];
+}> {
+  return requestJson("/api/v1/runtimes/ollama/sync-models", {
+    method: "POST",
+  });
+}
+
 export interface RegisterRemoteRuntimePayload {
   name: string;
   endpoint: string;
