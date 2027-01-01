@@ -60,7 +60,7 @@ class RuntimeServiceError(ChassisError):
 
 @dataclass
 class StartRuntimeParams:
-    model_id: str
+    model_id: str | None = None
     preset_name: str | None = None
     ctx_size: int | None = None
     n_gpu_layers: str | None = None
@@ -943,6 +943,11 @@ class RuntimeManager:
                 code="runtime_disabled",
             )
 
+        if not params.model_id:
+            raise RuntimeServiceError(
+                "Model ID is required for llama.cpp.",
+                code="model_id_required",
+            )
         model = db.get(Model, params.model_id)
         if model is None:
             raise RuntimeServiceError(
@@ -1179,6 +1184,60 @@ class RuntimeManager:
 
         return self._serialize_instance(db, instance, model.name)
 
+    def _resolve_or_register_remote_model(
+        self,
+        db: Session,
+        runtime: Runtime,
+        params: StartRuntimeParams,
+    ) -> tuple[Model, str]:
+        if params.model_id:
+            model = db.get(Model, params.model_id)
+            if model is None:
+                raise RuntimeServiceError(
+                    f"Model '{params.model_id}' not found",
+                    code="model_not_found",
+                )
+            remote_model_name = (params.remote_model_name or model.name).strip()
+            if not remote_model_name or len(remote_model_name) > 255:
+                raise RuntimeServiceError(
+                    "Remote model name must be between 1 and 255 characters.",
+                    code="invalid_remote_model",
+                )
+            return model, remote_model_name
+
+        remote_model_name = (params.remote_model_name or "").strip()
+        if not remote_model_name or len(remote_model_name) > 255:
+            raise RuntimeServiceError(
+                "Provide either model_id or a remote_model_name (1 to 255 characters).",
+                code="invalid_remote_model",
+            )
+        existing = (
+            db.execute(
+                select(Model).where(
+                    Model.provider == REMOTE_RUNTIME_TYPE,
+                    Model.repository == runtime.name,
+                    Model.name == remote_model_name,
+                )
+            )
+            .scalars()
+            .first()
+        )
+        if existing is not None:
+            return existing, remote_model_name
+
+        created = Model(
+            name=remote_model_name,
+            provider=REMOTE_RUNTIME_TYPE,
+            repository=runtime.name,
+            filename=None,
+            local_path=None,
+            format="OpenAI",
+            download_status="completed",
+        )
+        db.add(created)
+        db.flush()
+        return created, remote_model_name
+
     def _start_remote_instance(
         self,
         db: Session,
@@ -1190,18 +1249,7 @@ class RuntimeManager:
                 "Remote runtime has no endpoint configured.",
                 code="invalid_endpoint",
             )
-        model = db.get(Model, params.model_id)
-        if model is None:
-            raise RuntimeServiceError(
-                f"Model '{params.model_id}' not found",
-                code="model_not_found",
-            )
-        remote_model_name = (params.remote_model_name or model.name).strip()
-        if not remote_model_name or len(remote_model_name) > 255:
-            raise RuntimeServiceError(
-                "Remote model name must be between 1 and 255 characters.",
-                code="invalid_remote_model",
-            )
+        model, remote_model_name = self._resolve_or_register_remote_model(db, runtime, params)
 
         active_instances = db.execute(
             select(RuntimeInstance).where(
@@ -1269,6 +1317,11 @@ class RuntimeManager:
         endpoint = normalize_ollama_endpoint(
             runtime.endpoint or self.config.runtimes.ollama.endpoint
         )
+        if not params.model_id:
+            raise RuntimeServiceError(
+                "Model ID is required for Ollama.",
+                code="model_id_required",
+            )
         model = db.get(Model, params.model_id)
         if model is None:
             raise RuntimeServiceError(

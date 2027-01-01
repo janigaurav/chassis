@@ -410,6 +410,28 @@ def activate_alias(
     if ready_instance is None:
         model = db.get(Model, row.model_id)
         target_runtime: Runtime | None = None
+        remote_model_name: str | None = None
+        prev_instance: RuntimeInstance | None = (
+            db.get(RuntimeInstance, row.runtime_instance_id)
+            if row.runtime_instance_id
+            else None
+        )
+        if prev_instance is None:
+            prev_instance = (
+                db.execute(
+                    select(RuntimeInstance)
+                    .where(RuntimeInstance.model_id == row.model_id)
+                    .order_by(desc(RuntimeInstance.started_at))
+                )
+                .scalars()
+                .first()
+            )
+        if prev_instance is not None:
+            cfg = prev_instance.config_json or {}
+            raw_remote_name = cfg.get("remote_model_name")
+            if isinstance(raw_remote_name, str) and raw_remote_name.strip():
+                remote_model_name = raw_remote_name.strip()
+
         if model is not None and model.provider == "ollama":
             target_runtime = db.execute(
                 select(Runtime).where(Runtime.type == OLLAMA_RUNTIME_TYPE)
@@ -417,6 +439,17 @@ def activate_alias(
         if target_runtime is None and model is not None and model.local_path:
             target_runtime = db.execute(
                 select(Runtime).where(Runtime.type == "llama.cpp")
+            ).scalar_one_or_none()
+        if target_runtime is None and prev_instance is not None:
+            candidate_rt = db.get(Runtime, prev_instance.runtime_id)
+            if candidate_rt is not None and candidate_rt.type == REMOTE_RUNTIME_TYPE:
+                target_runtime = candidate_rt
+        if target_runtime is None and model is not None and model.repository:
+            target_runtime = db.execute(
+                select(Runtime).where(
+                    Runtime.type == REMOTE_RUNTIME_TYPE,
+                    Runtime.name == model.repository,
+                )
             ).scalar_one_or_none()
         if target_runtime is None:
             target_runtime = db.execute(
@@ -437,6 +470,7 @@ def activate_alias(
                     model_id=row.model_id,
                     ctx_size=ctx_size,
                     device=device,
+                    remote_model_name=remote_model_name,
                     replace_active=True,
                 ),
             )

@@ -1,8 +1,8 @@
 # Chassis
 
-Run coding agents on free cloud GPUs (Colab/Kaggle) or local models (llama.cpp/Ollama) through one OpenAI-compatible gateway. No mandatory subscription, no paid cloud GPU provisioning, no payment methods, and no telemetry.
+Manage local models (`llama.cpp`, Ollama), cloud GPUs (paid or free), and remote OpenAI-compatible inference providers from your own machine through one OpenAI-compatible gateway. Zero telemetry and no mandatory cloud dependency.
 
-Chassis runs a control plane (`http://127.0.0.1:8787`) and a unified OpenAI-compatible gateway (`http://127.0.0.1:4000/v1`) on your machine so coding agents stay pointed at one endpoint while you switch between cloud GPU notebooks, Hugging Face Router, `llama.cpp`, and Ollama. Colab and Kaggle notebook helpers are experimental and user-launched; free GPU availability is not guaranteed, and both platforms restrict persistent hosting on free runtimes.
+Chassis keeps its control plane (`http://127.0.0.1:8787`) and OpenAI-compatible gateway (`http://127.0.0.1:4000/v1`) on your computer so coding agents stay pointed at one local endpoint while you switch between local runtimes, cloud GPU servers, and remote provider APIs. Colab and Kaggle notebook helpers remain optional and user-launched; free GPU availability is not guaranteed, and both platforms restrict persistent hosting on free runtimes.
 
 ## Quick Start
 
@@ -29,7 +29,7 @@ Open `http://127.0.0.1:8787` in your browser. Press `Ctrl+C` to stop.
 - **Model management and Hugging Face downloads:** Search GGUF repos on Hugging Face, inspect quantization, size, and license metadata, check free disk space, and download with pause/resume and GGUF header checks.
 - **Local `llama.cpp` supervision:** Binary discovery, GGUF import (`mmproj` pairing and shard detection), `models.ini` preset sync, supervised start/stop/restart, health checks, and logs.
 - **Local Ollama adapter:** Detects a running Ollama server (`http://127.0.0.1:11434`), syncs pulled models, and routes them through `:4000/v1` without starting or stopping your Ollama daemon.
-- **Remote OpenAI and experimental notebook helpers:** Connect any OpenAI-compatible HTTPS endpoint (including a Hugging Face Router preset) with server-side Bearer key injection, or generate an experimental Google Colab or Kaggle `.ipynb` notebook.
+- **Remote OpenAI-compatible providers and notebook helpers:** Connect any OpenAI-compatible HTTP(S) endpoint (paid or free cloud GPU servers, provider APIs, or the Hugging Face Router preset) with server-side Bearer key injection, or generate an experimental Google Colab or Kaggle `.ipynb` notebook.
 - **Local dashboard:** `Overview`, `Models`, `Runtimes` (with collapsible local hardware details), `API & Integrations` (one-click `opencode.json` setup and `curl`), `Monitoring` (TTFT, `tok/s`, latency chart, error rate, toggleable host stats), `Settings` (manual check and backup-safe self-update), and `Logs`.
 - **Privacy defaults:** Localhost-only binding, zero telemetry, redacted logs, and in-memory request metrics that don't store prompts or completions.
 

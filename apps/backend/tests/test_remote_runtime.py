@@ -591,3 +591,61 @@ def test_normalize_remote_endpoint_blocks_metadata_and_link_local(blocked_url: s
     with pytest.raises(RemoteRuntimeError) as exc_info:
         normalize_remote_endpoint(blocked_url)
     assert exc_info.value.code == "invalid_endpoint"
+
+
+def test_remote_runtime_connects_without_local_model(
+    test_config: ChassisConfig,
+    fake_openai: FakeOpenAIServer,
+) -> None:
+    app = create_app(test_config)
+    with TestClient(app) as client:
+        # Register an earlier alphabetical remote runtime to confirm alias activation
+        # targets the runtime associated with the model rather than first-alphabetical.
+        other = client.post(
+            "/api/v1/runtimes/remote",
+            json={"name": "AAA Unrelated", "endpoint": "https://unreachable.invalid"},
+        )
+        assert other.status_code == 200
+
+        register = client.post(
+            "/api/v1/runtimes/remote",
+            json={
+                "name": "Cloud GPU API",
+                "endpoint": fake_openai.base_url + "/v1",
+                "api_key": REMOTE_SECRET,
+            },
+        )
+        assert register.status_code == 200
+        rt_id = register.json()["runtime"]["id"]
+
+        # Starting without model_id auto-registers a remote_openai model entry.
+        start = client.post(
+            f"/api/v1/runtimes/{rt_id}/start",
+            json={"remote_model_name": "Qwen/Qwen2.5-Coder-32B-Instruct"},
+        )
+        assert start.status_code == 200
+        instance = start.json()["instance"]
+        assert instance["status"] == "ready"
+        model_id = instance["model_id"]
+
+        models = client.get("/api/v1/models").json()["models"]
+        assert len(models) == 1
+        assert models[0]["id"] == model_id
+        assert models[0]["provider"] == "remote_openai"
+        assert models[0]["repository"] == "Cloud GPU API"
+        assert models[0]["name"] == "Qwen/Qwen2.5-Coder-32B-Instruct"
+
+        alias_res = client.post(
+            "/api/v1/aliases",
+            json={"alias": "cloud-coder", "model_id": model_id},
+        )
+        assert alias_res.status_code == 201
+        alias_id = alias_res.json()["alias"]["id"]
+
+        stop = client.post(f"/api/v1/runtimes/{rt_id}/stop", json={"instance_id": instance["id"]})
+        assert stop.status_code == 200
+
+        activated = client.post(f"/api/v1/aliases/{alias_id}/activate")
+        assert activated.status_code == 200
+        assert activated.json()["alias"]["ready"] is True
+        assert activated.json()["alias"]["endpoint"] == fake_openai.base_url

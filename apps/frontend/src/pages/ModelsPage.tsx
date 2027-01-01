@@ -682,7 +682,7 @@ export function ModelsPage({
                           embeddings
                         </span>
                       ) : null}
-                      {!model.file_exists ? (
+                      {model.provider === "local_filesystem" && !model.file_exists ? (
                         <span className="rounded border border-[#e7c6c2] bg-[#fdf2f0] px-1.5 py-0.5 font-mono text-xs text-[#9f2d20]">
                           Missing on disk
                         </span>
@@ -692,19 +692,25 @@ export function ModelsPage({
                       className="truncate font-mono text-xs text-[#5a606b]"
                       title={model.local_path ?? ""}
                     >
-                      {model.local_path} ({formatBytes(model.file_size_bytes ?? 0)})
+                      {model.local_path
+                        ? `${model.local_path} (${formatBytes(model.file_size_bytes ?? 0)})`
+                        : `Provider: ${model.provider}${model.repository ? ` (${model.repository})` : ""}${
+                            model.file_size_bytes ? ` (${formatBytes(model.file_size_bytes)})` : ""
+                          }`}
                     </p>
                   </div>
 
                   <div className="flex items-center gap-2 shrink-0">
-                    <button
-                      type="button"
-                      disabled={!model.file_exists}
-                      onClick={() => onLoadModel(model.id)}
-                      className="rounded border border-[#0f766e] bg-[#eef7f5] px-3 py-1.5 text-xs font-medium text-[#0f766e] hover:bg-[#dfeeea] disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#0f766e]"
-                    >
-                      Load in llama.cpp
-                    </button>
+                    {model.provider === "local_filesystem" ? (
+                      <button
+                        type="button"
+                        disabled={!model.file_exists}
+                        onClick={() => onLoadModel(model.id)}
+                        className="rounded border border-[#0f766e] bg-[#eef7f5] px-3 py-1.5 text-xs font-medium text-[#0f766e] hover:bg-[#dfeeea] disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#0f766e]"
+                      >
+                        Load in llama.cpp
+                      </button>
+                    ) : null}
                     <button
                       type="button"
                       disabled={removingId === model.id}

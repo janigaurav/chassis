@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { GatewayRequestItem, RuntimeItem, SystemHealth, SystemInfo } from "../types/system";
 import { formatBytes } from "../utils/format";
 
@@ -27,17 +27,36 @@ export function OverviewPage({
 }: OverviewPageProps) {
   const [justRefreshed, setJustRefreshed] = useState(false);
   const [showLocalHardware, setShowLocalHardware] = useState(false);
+  const refreshTimerRef = useRef<number | null>(null);
   const llama = runtimes.find((rt) => rt.type === "llama.cpp") ?? null;
   const active = llama?.active_instance ?? null;
+  const ollamaActive =
+    runtimes.find((rt) => rt.type === "ollama" && rt.active_instance) ?? null;
   const remoteActive =
     runtimes.find((rt) => rt.type === "remote_openai" && rt.active_instance) ?? null;
+  const externalActive = ollamaActive ?? remoteActive;
   const hardwareVisible = Boolean(active) || showLocalHardware;
+
+  useEffect(() => {
+    return () => {
+      if (refreshTimerRef.current !== null) {
+        window.clearTimeout(refreshTimerRef.current);
+      }
+    };
+  }, []);
 
   async function handleRefresh() {
     setJustRefreshed(false);
+    if (refreshTimerRef.current !== null) {
+      window.clearTimeout(refreshTimerRef.current);
+      refreshTimerRef.current = null;
+    }
     await onRefresh();
     setJustRefreshed(true);
-    setTimeout(() => setJustRefreshed(false), 1800);
+    refreshTimerRef.current = window.setTimeout(() => {
+      refreshTimerRef.current = null;
+      setJustRefreshed(false);
+    }, 1800);
   }
 
   return (
@@ -91,8 +110,8 @@ export function OverviewPage({
           <p className="mt-2 text-lg font-semibold text-[#16181d]">
             {active
               ? `${llama?.name} (${active.status})`
-              : remoteActive?.active_instance
-                ? `${remoteActive.name} (${remoteActive.active_instance.status})`
+              : externalActive?.active_instance
+                ? `${externalActive.name} (${externalActive.active_instance.status})`
                 : llama?.available
                   ? "Idle"
                   : "Unavailable"}
@@ -100,8 +119,8 @@ export function OverviewPage({
           <p className="mt-1 truncate font-mono text-xs text-[#5a606b]">
             {active
               ? active.model_name ?? active.endpoint
-              : remoteActive?.active_instance
-                ? remoteActive.active_instance.model_name ?? remoteActive.endpoint
+              : externalActive?.active_instance
+                ? externalActive.active_instance.model_name ?? externalActive.endpoint
                 : llama?.version ?? "No binary detected"}
           </p>
         </article>
@@ -133,8 +152,10 @@ export function OverviewPage({
             <h2 className="text-sm font-semibold text-[#16181d]">
               {active
                 ? "Host Hardware Baseline"
-                : remoteActive?.active_instance
-                  ? "Active Remote Endpoint"
+                : externalActive?.active_instance
+                  ? externalActive.type === "ollama"
+                    ? "Active Ollama Runtime"
+                    : "Active Remote Endpoint"
                   : "Local Hardware"}
             </h2>
             {!active ? (
@@ -149,22 +170,22 @@ export function OverviewPage({
             ) : null}
           </div>
 
-          {!active && remoteActive?.active_instance ? (
+          {!active && externalActive?.active_instance ? (
             <dl className="mt-3 space-y-2 text-sm">
               <div className="flex justify-between gap-4 border-b border-[#f0ede6] pb-2">
                 <dt className="text-[#5a606b]">Runtime</dt>
-                <dd className="font-mono text-right text-[#16181d]">{remoteActive.name}</dd>
+                <dd className="font-mono text-right text-[#16181d]">{externalActive.name}</dd>
               </div>
               <div className="flex justify-between gap-4 border-b border-[#f0ede6] pb-2">
                 <dt className="text-[#5a606b]">Endpoint</dt>
                 <dd className="truncate font-mono text-xs text-right text-[#16181d]">
-                  {remoteActive.active_instance.endpoint ?? remoteActive.endpoint}
+                  {externalActive.active_instance.endpoint ?? externalActive.endpoint}
                 </dd>
               </div>
               <div className="flex justify-between gap-4">
                 <dt className="text-[#5a606b]">Status</dt>
                 <dd className="font-mono text-right text-[#0f766e]">
-                  {remoteActive.active_instance.status}
+                  {externalActive.active_instance.status}
                 </dd>
               </div>
             </dl>
@@ -178,7 +199,7 @@ export function OverviewPage({
             info ? (
               <dl
                 className={`space-y-3 text-sm ${
-                  !active && remoteActive?.active_instance ? "mt-4 border-t border-[#f0ede6] pt-4" : "mt-4"
+                  !active && externalActive?.active_instance ? "mt-4 border-t border-[#f0ede6] pt-4" : "mt-4"
                 }`}
               >
                 <div className="flex justify-between gap-4 border-b border-[#f0ede6] pb-2">

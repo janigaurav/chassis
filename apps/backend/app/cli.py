@@ -31,8 +31,8 @@ def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="chassis",
         description=(
-            "Chassis: run coding agents on free cloud GPUs (Colab/Kaggle) or local models "
-            "(llama.cpp/Ollama) through one OpenAI-compatible gateway"
+            "Chassis: manage local models (llama.cpp, Ollama), cloud GPUs, and remote "
+            "OpenAI-compatible providers through one local OpenAI-compatible gateway"
         ),
     )
     parser.add_argument("--config", type=Path, default=None, help="Optional YAML config override")

@@ -1,6 +1,6 @@
 # Connecting OpenCode & curl
 
-Chassis exposes a single OpenAI-compatible gateway at `http://127.0.0.1:4000/v1` so coding agents can switch between local `llama.cpp` models and remote/Colab endpoints without editing agent config.
+Chassis exposes a single OpenAI-compatible gateway at `http://127.0.0.1:4000/v1` so coding agents can switch between local runtimes (`llama.cpp`, Ollama) and remote OpenAI-compatible endpoints (cloud GPUs, provider APIs, or Colab/Kaggle) without editing agent config.
 
 ## OpenCode Setup
 
@@ -9,7 +9,7 @@ Chassis exposes a single OpenAI-compatible gateway at `http://127.0.0.1:4000/v1`
    uv run --directory apps/backend chassis
    ```
 2. Open the dashboard at `http://127.0.0.1:8787`.
-3. In **Runtimes**, start a local `llama.cpp` model or connect a remote/Colab endpoint.
+3. In **Runtimes**, start a local `llama.cpp` model, connect an Ollama model, or connect a remote OpenAI-compatible endpoint.
 4. In **API & Integrations**, create a model alias (or pick an existing one) and click **Activate** until it shows `ready`.
 5. In **API & Integrations -> Coding Agent Configuration**, click **Configure OpenCode** for one-click setup. Chassis writes `~/.config/opencode/opencode.json` (or a chosen project folder), inserts your real local API key automatically, and saves a `.chassis.bak` backup when updating an existing file.
 6. If you prefer manual setup, click **Reveal** on **Local API Key** and save the JSON snippet as `opencode.json`:

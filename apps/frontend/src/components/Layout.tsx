@@ -99,7 +99,7 @@ export function Layout({
             </span>
             <div>
               <p className="text-sm font-semibold tracking-tight text-[#16181d]">Chassis</p>
-              <p className="text-xs text-[#5a606b]">Cloud GPU &amp; Local LLM</p>
+              <p className="text-xs text-[#5a606b]">Local &amp; Remote Inference</p>
             </div>
           </div>
           <span

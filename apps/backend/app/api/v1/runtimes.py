@@ -17,7 +17,7 @@ router = APIRouter(prefix="/runtimes", tags=["runtimes"])
 
 
 class StartRuntimeRequest(BaseModel):
-    model_id: str = Field(..., min_length=1)
+    model_id: str | None = Field(default=None, min_length=1)
     preset_name: str | None = Field(default=None, max_length=128)
     ctx_size: int | None = Field(default=None, ge=256, le=1048576)
     n_gpu_layers: str | None = Field(default=None, min_length=1, max_length=16)

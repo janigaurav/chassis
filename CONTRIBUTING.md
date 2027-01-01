@@ -1,6 +1,6 @@
 # Contributing to Chassis
 
-Thanks for helping improve Chassis. It is an open-source, non-profit, local-first LLM orchestrator under the Apache License 2.0.
+Thanks for helping improve Chassis. It is an open-source, single-user, locally operated LLM orchestrator and OpenAI-compatible gateway under the Apache License 2.0.
 
 ## Local Setup
 

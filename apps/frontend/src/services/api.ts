@@ -297,7 +297,7 @@ export function deleteRuntime(runtimeId: string): Promise<{ deleted: boolean; id
 }
 
 export interface StartRuntimePayload {
-  model_id: string;
+  model_id?: string;
   preset_name?: string;
   ctx_size?: number;
   n_gpu_layers?: string;

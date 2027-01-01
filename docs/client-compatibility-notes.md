@@ -26,8 +26,8 @@ Chassis explicitly rejects unsupported parameters with HTTP `400` (`error.code: 
 | Backend | Status | Default Endpoint | Streaming & Tool Calling Notes | Fields Stripped or Translated |
 |---|---|---|---|---|
 | `llama-server` (`llama.cpp`) | Shipped | `http://127.0.0.1:8081` (managed) | OpenAI SSE supported; tool calling depends on model chat template and `--jinja` | Strip `store`, `metadata`, `parallel_tool_calls`, `service_tier`, and non-stream `stream_options`; translate `max_completion_tokens` to `max_tokens` |
-| `remote_openai` (e.g. Colab T4) | Shipped | User-supplied HTTPS URL | Gateway injects upstream Bearer key without returning it; depends on remote server flags (use `parallel=2` for OpenCode) | Reject unsupported params above; strip non-stream `stream_options` |
-| `Ollama` | Planned (Phase 3) | `http://127.0.0.1:11434/v1` | Not yet implemented as a managed runtime adapter | Planned: strip `store`, `metadata`, `parallel_tool_calls`, `service_tier`, and non-stream `stream_options`; translate `max_completion_tokens` to `max_tokens` |
+| `remote_openai` (cloud GPU, provider API, or Colab/Kaggle) | Shipped | User-supplied HTTPS URL | Gateway injects upstream Bearer key without returning it; streaming and tool calling depend on the remote server (use `parallel=2` for self-hosted `llama-server`) | Reject unsupported params above; strip non-stream `stream_options` |
+| `ollama` | Shipped | `http://127.0.0.1:11434` (external daemon) | Connects to a running local Ollama server via `/v1/chat/completions` without starting or stopping it | Strip `store`, `metadata`, `parallel_tool_calls`, `service_tier`, and non-stream `stream_options`; translate `max_completion_tokens` to `max_tokens` |
 
 ## OpenCode Tips
 

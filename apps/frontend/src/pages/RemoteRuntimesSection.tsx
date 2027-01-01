@@ -64,7 +64,7 @@ export function RemoteRuntimesSection({
 }: RemoteRuntimesSectionProps) {
   const remoteRuntimes = runtimes.filter((rt) => rt.type === "remote_openai");
 
-  const [name, setName] = useState("Colab GPU");
+  const [name, setName] = useState("");
   const [endpoint, setEndpoint] = useState("");
   const [apiKey, setApiKey] = useState("");
   const [presetHint, setPresetHint] = useState<string | null>(null);
@@ -90,7 +90,7 @@ export function RemoteRuntimesSection({
   }, [colabPrefill]);
 
   function resetForm() {
-    setName("Colab GPU");
+    setName("");
     setEndpoint("");
     setApiKey("");
     setPresetHint(null);
@@ -98,7 +98,7 @@ export function RemoteRuntimesSection({
     setRemoveStoredKey(false);
   }
 
-  function applyQuickPreset(preset: "tunnel" | "huggingface") {
+  function applyQuickPreset(preset: "custom" | "tunnel" | "huggingface") {
     setError(null);
     setNotice(null);
     setEditingRuntimeId(null);
@@ -112,6 +112,16 @@ export function RemoteRuntimesSection({
           "accounts get $0/month in router credits (HTTP 402) unless you add prepaid credits, " +
           "subscribe to HF PRO, or attach your own provider key (BYOK, e.g. Groq or DeepInfra). " +
           "Set Remote model ID to a router model such as Qwen/Qwen2.5-Coder-7B-Instruct.",
+      );
+      return;
+    }
+    if (preset === "custom") {
+      setName("Cloud API");
+      setEndpoint("");
+      setApiKey("");
+      setPresetHint(
+        "Connect any paid or free OpenAI-compatible endpoint (such as a cloud GPU vLLM/SGLang " +
+          "server or hosted inference API). Enter the base URL and your provider API key.",
       );
       return;
     }
@@ -179,21 +189,21 @@ export function RemoteRuntimesSection({
 
   async function handleStart(rt: RuntimeItem, event: FormEvent) {
     event.preventDefault();
-    const modelId = selectedModels[rt.id] ?? models[0]?.id ?? "";
-    if (!modelId) {
-      setError("Import or register a model before connecting a remote instance.");
-      return;
-    }
-    const model = models.find((item) => item.id === modelId);
+    const modelId = selectedModels[rt.id] ?? (models[0]?.id ?? "");
+    const model = modelId ? models.find((item) => item.id === modelId) : undefined;
     const remoteName = (
       remoteModelNames[rt.id] ??
       colabPrefill?.modelName ??
       model?.name ??
       ""
     ).trim();
+    if (!modelId && !remoteName) {
+      setError("Select a registered model or enter a Remote model ID.");
+      return;
+    }
     await withBusy(`start-${rt.id}`, async () => {
       await startRuntime(rt.id, {
-        model_id: modelId,
+        ...(modelId ? { model_id: modelId } : {}),
         remote_model_name: remoteName || undefined,
       });
       setNotice(`Connected to '${rt.name}'.`);
@@ -249,9 +259,9 @@ export function RemoteRuntimesSection({
       <div>
         <h2 className="text-sm font-semibold text-[#16181d]">Remote OpenAI Endpoints</h2>
         <p className="mt-1 text-sm text-[#5a606b]">
-          Connect any OpenAI-compatible server, such as llama-server on Colab or Kaggle GPUs or a
-          Hugging Face Inference Endpoint. Chassis sends your prompts to that endpoint; the cloud
-          provider can see them.
+          Connect any OpenAI-compatible HTTP(S) endpoint, such as a paid or free cloud GPU server,
+          hosted inference API, Hugging Face Router, or Colab/Kaggle tunnel. Chassis forwards
+          requests to that endpoint with server-side Bearer key injection.
         </p>
       </div>
 
@@ -277,6 +287,13 @@ export function RemoteRuntimesSection({
           {!isEditing ? (
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-xs text-[#5a606b]">Preset:</span>
+              <button
+                type="button"
+                onClick={() => applyQuickPreset("custom")}
+                className="rounded border border-[#d6d2c9] bg-[#f7f6f2] px-2.5 py-1 text-xs font-medium text-[#16181d] hover:bg-[#efede7]"
+              >
+                Cloud / Custom API
+              </button>
               <button
                 type="button"
                 onClick={() => applyQuickPreset("tunnel")}
@@ -307,6 +324,7 @@ export function RemoteRuntimesSection({
             <input
               id="remote-name"
               type="text"
+              placeholder="e.g. RunPod vLLM, OpenRouter, or Colab GPU"
               value={name}
               disabled={isEditing}
               onChange={(e) => setName(e.target.value)}
@@ -405,8 +423,8 @@ export function RemoteRuntimesSection({
 
       {remoteRuntimes.length === 0 ? (
         <p className="text-sm text-[#5a606b]">
-          No remote runtimes registered yet. Start an OpenAI-compatible server on a cloud GPU,
-          expose it over HTTPS (for example with a tunnel), and register its URL above.
+          No remote runtimes registered yet. Enter any OpenAI-compatible provider or cloud GPU
+          endpoint URL above to connect.
         </p>
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
@@ -568,7 +586,7 @@ export function RemoteRuntimesSection({
                           htmlFor={`remote-model-${rt.id}`}
                           className="block text-xs font-medium text-[#424852]"
                         >
-                          Model
+                          Model (optional if Remote model ID is set)
                         </label>
                         <select
                           id={`remote-model-${rt.id}`}
@@ -578,9 +596,7 @@ export function RemoteRuntimesSection({
                           }
                           className="mt-1 w-full rounded border border-[#d6d2c9] bg-white px-3 py-2 text-sm text-[#16181d]"
                         >
-                          {models.length === 0 ? (
-                            <option value="">No registered models</option>
-                          ) : null}
+                          <option value="">Register from Remote model ID</option>
                           {models.map((m) => (
                             <option key={m.id} value={m.id}>
                               {m.name}
@@ -598,6 +614,7 @@ export function RemoteRuntimesSection({
                         <input
                           id={`remote-model-name-${rt.id}`}
                           type="text"
+                          placeholder="e.g. Qwen/Qwen2.5-Coder-7B-Instruct"
                           value={remoteModelName}
                           onChange={(e) =>
                             setRemoteModelNames((prev) => ({ ...prev, [rt.id]: e.target.value }))
@@ -608,7 +625,7 @@ export function RemoteRuntimesSection({
                       <div className="flex flex-wrap gap-2">
                         <button
                           type="submit"
-                          disabled={busy || models.length === 0}
+                          disabled={busy || (!selectedModelId && !remoteModelName.trim())}
                           className="rounded bg-[#0f766e] px-4 py-2 text-sm font-medium text-white hover:bg-[#0d625b] disabled:opacity-60"
                         >
                           {busyKey === `start-${rt.id}` ? "Connecting..." : "Connect model"}

@@ -344,4 +344,45 @@ describe("RemoteRuntimesSection", () => {
       api_key: "",
     });
   });
+
+  it("connects a remote model by Remote model ID when no local models exist", async () => {
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url === "/api/v1/runtimes/rt-remote/start") {
+        return jsonResponse({ instance: { id: "inst-remote", status: "ready" } });
+      }
+      return jsonResponse({ detail: "Not found" }, 404);
+    });
+    const onRefresh = vi.fn().mockResolvedValue(undefined);
+
+    render(
+      <RemoteRuntimesSection
+        runtimes={[remoteRuntime]}
+        models={[]}
+        onRefresh={onRefresh}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Cloud / Custom API" }));
+    expect(screen.getByLabelText("Runtime Name")).toHaveValue("Cloud API");
+
+    const connectBtn = screen.getByRole("button", { name: "Connect model" });
+    expect(connectBtn).toBeDisabled();
+
+    fireEvent.change(screen.getByLabelText("Remote model ID"), {
+      target: { value: "gpt-4o-mini" },
+    });
+    expect(connectBtn).toBeEnabled();
+    fireEvent.click(connectBtn);
+
+    await waitFor(() => {
+      const startCall = fetchMock.mock.calls.find(
+        ([url]) => url === "/api/v1/runtimes/rt-remote/start",
+      );
+      expect(startCall).toBeTruthy();
+      expect(JSON.parse(String(startCall?.[1]?.body))).toEqual({
+        remote_model_name: "gpt-4o-mini",
+      });
+    });
+  });
 });
