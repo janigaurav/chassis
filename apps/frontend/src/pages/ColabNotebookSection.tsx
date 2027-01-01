@@ -19,13 +19,13 @@ interface ColabNotebookSectionProps {
 const T4_PRESETS = [
   {
     id: "balanced",
-    label: "Qwen3.5-4B Q4_K_M — balanced, ~61 tok/s on T4 (recommended)",
+    label: "Qwen3.5-4B Q4_K_M: balanced, ~61 tok/s on T4 (recommended)",
     hfRepo: "unsloth/Qwen3.5-4B-GGUF",
     hfQuant: "Q4_K_M",
   },
   {
     id: "fast",
-    label: "Qwen3.5-2B Q4_K_M — faster, lighter quality",
+    label: "Qwen3.5-2B Q4_K_M: faster, lighter quality",
     hfRepo: "unsloth/Qwen3.5-2B-GGUF",
     hfQuant: "Q4_K_M",
   },
@@ -137,8 +137,8 @@ export function ColabNotebookSection({ onGenerated }: ColabNotebookSectionProps)
 
   return (
     <section className="rounded border border-[#e2dfd7] bg-white p-5 space-y-4">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
+      <div className="space-y-2 border-b border-[#f0ede6] pb-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2">
             <h2 className="text-sm font-semibold text-[#16181d]">
               {target === "kaggle" ? "Kaggle Free GPU" : "Google Colab Free GPU"}
@@ -147,74 +147,76 @@ export function ColabNotebookSection({ onGenerated }: ColabNotebookSectionProps)
               Experimental
             </span>
           </div>
-          <p className="mt-1 text-sm text-[#5a606b]">
-            {target === "kaggle"
-              ? "Experimental, user-launched Kaggle worker bundle. Reuses the same llama.cpp + Cloudflare Quick Tunnel script with /kaggle/working storage. Kaggle warns against running persistent LLM serving APIs on free notebooks; use only at your own risk for personal experiments."
-              : "Experimental, user-launched worker bundle. Generates a one-cell Colab notebook that installs llama.cpp, downloads a GGUF model, starts llama-server with an API key, opens a free Cloudflare Quick Tunnel, and prints the endpoint to paste below. Free Colab runtimes can be reclaimed without warning and carry ToS restrictions on web-service hosting; use only for personal interactive work."}
-          </p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
           <div
             role="group"
             aria-label="Notebook platform"
-            className="inline-flex rounded border border-[#d6d2c9] bg-[#f7f6f2] p-0.5"
+            className="inline-flex rounded border border-[#d6d2c9] bg-[#f7f6f2] p-0.5 shrink-0"
           >
             <button
               type="button"
+              aria-pressed={target === "colab"}
               onClick={() => {
                 setTarget("colab");
                 setError(null);
               }}
-              className={`rounded px-2.5 py-1 text-xs font-medium ${
+              className={`rounded px-3 py-1 text-xs font-medium ${
                 target === "colab"
                   ? "bg-white text-[#16181d] border border-[#d6d2c9]"
-                  : "text-[#5a606b] hover:text-[#16181d]"
+                  : "border border-transparent text-[#5a606b] hover:text-[#16181d]"
               }`}
             >
               Google Colab
             </button>
             <button
               type="button"
+              aria-pressed={target === "kaggle"}
               onClick={() => {
                 setTarget("kaggle");
                 setError(null);
               }}
-              className={`rounded px-2.5 py-1 text-xs font-medium ${
+              className={`rounded px-3 py-1 text-xs font-medium ${
                 target === "kaggle"
                   ? "bg-white text-[#16181d] border border-[#d6d2c9]"
-                  : "text-[#5a606b] hover:text-[#16181d]"
+                  : "border border-transparent text-[#5a606b] hover:text-[#16181d]"
               }`}
             >
               Kaggle
             </button>
           </div>
-          <a
-            href={
-              target === "kaggle"
-                ? "https://www.kaggle.com/code"
-                : "https://colab.research.google.com/#create=true"
-            }
-            target="_blank"
-            rel="noreferrer"
-            className="shrink-0 rounded border border-[#d6d2c9] bg-white px-3 py-1.5 text-xs font-medium text-[#16181d] hover:bg-[#f2f0ea]"
-          >
-            {target === "kaggle" ? "Open Kaggle" : "Open Google Colab"}
-          </a>
         </div>
+        <p className="text-sm text-[#5a606b]">
+          {target === "kaggle"
+            ? "Generates a one-cell Kaggle notebook that installs llama.cpp, downloads a GGUF model, opens a free Cloudflare Quick Tunnel, and prints the endpoint to paste into Remote OpenAI Endpoints below."
+            : "Generates a one-cell Colab notebook that installs llama.cpp, downloads a GGUF model, opens a free Cloudflare Quick Tunnel, and prints the endpoint to paste into Remote OpenAI Endpoints below."}
+        </p>
       </div>
 
       <div className="rounded border border-[#cfe0dc] bg-[#f4f9f7] px-4 py-3 text-xs text-[#2d4a44] space-y-1.5">
-        <p className="text-sm font-medium text-[#0f766e]">Recommended for free Colab (Tesla T4)</p>
-        <p>
-          Free Colab typically assigns an <strong>NVIDIA Tesla T4</strong>: 16 GB GDDR6 VRAM,
-          320+ GB/s memory bandwidth, 2,560 CUDA cores, and 70 W, usually paired with about
-          12.7 GB system RAM and 2 vCPUs. Assignment is not guaranteed and varies with demand.
+        <p className="text-sm font-medium text-[#0f766e]">
+          {target === "kaggle"
+            ? "Recommended for free Kaggle (GPU T4 x2 / P100)"
+            : "Recommended for free Colab (Tesla T4)"}
         </p>
         <p>
-          Default: <span className="font-mono">Qwen3.5-4B-GGUF Q4_K_M</span> (~2.74 GB). A
-          real T4 llama.cpp benchmark at 16k context measured ~61 tok/s warm output
-          (llama.cpp issue #29513) — comfortably above 40 tok/s and close to your ~70 tok/s
-          target. Use the 2B preset if you want a lighter, faster model with lower quality. The
+          {target === "kaggle" ? (
+            <>
+              Kaggle offers <strong>GPU T4 x2</strong> (2x 16 GB) or <strong>P100</strong> (16 GB)
+              accelerators for notebook sessions. Enable <strong>Settings &gt; Accelerator</strong>{" "}
+              and turn <strong>Internet</strong> on before running. Assignment and weekly quotas
+              vary by account.
+            </>
+          ) : (
+            <>
+              Free Colab typically assigns an <strong>NVIDIA Tesla T4</strong>: 16 GB GDDR6 VRAM,
+              320+ GB/s memory bandwidth, 2,560 CUDA cores, and 70 W, usually paired with about
+              12.7 GB system RAM and 2 vCPUs. Assignment is not guaranteed and varies with demand.
+            </>
+          )}
+        </p>
+        <p>
+          Default: <span className="font-mono">Qwen3.5-4B-GGUF Q4_K_M</span> (~2.74 GB). A real T4
+          llama.cpp benchmark at 16k context measured ~61 tok/s warm output (llama.cpp issue
+          #29513). Use the 2B preset if you want a lighter, faster model with lower quality. The
           notebook warms up the model and prints measured{" "}
           <span className="font-mono">CHASSIS_WARM_OUTPUT_TPS</span>.
         </p>
@@ -245,9 +247,19 @@ export function ColabNotebookSection({ onGenerated }: ColabNotebookSectionProps)
             <span className="font-mono">{result.model_name}</span>.
           </p>
           <p className="text-xs">
-            Upload it in Colab, select a GPU runtime, and run the code cell. Then paste the
-            printed <span className="font-mono">CHASSIS_ENDPOINT</span> into Endpoint URL below.
-            The generated API key has been prefilled.
+            {result.target === "kaggle" ? (
+              <>
+                Upload it in Kaggle, enable GPU and Internet in Settings, and run the code cell.
+                Then paste the printed <span className="font-mono">CHASSIS_ENDPOINT</span> into
+                Endpoint URL below. The generated API key has been prefilled.
+              </>
+            ) : (
+              <>
+                Upload it in Colab, select a GPU runtime, and run the code cell. Then paste the
+                printed <span className="font-mono">CHASSIS_ENDPOINT</span> into Endpoint URL
+                below. The generated API key has been prefilled.
+              </>
+            )}
           </p>
         </div>
       ) : null}
@@ -499,17 +511,31 @@ export function ColabNotebookSection({ onGenerated }: ColabNotebookSectionProps)
           Hugging Face token, so treat the downloaded file as a secret.
         </p>
 
-        <button
-          type="submit"
-          disabled={busy}
-          className="rounded bg-[#0f766e] px-4 py-2 text-sm font-medium text-white hover:bg-[#0d625b] disabled:opacity-60"
-        >
-          {busy
-            ? "Generating..."
-            : target === "kaggle"
-              ? "Generate Kaggle notebook"
-              : "Generate Colab notebook"}
-        </button>
+        <div className="flex flex-wrap items-center gap-3">
+          <button
+            type="submit"
+            disabled={busy}
+            className="rounded bg-[#0f766e] px-4 py-2 text-sm font-medium text-white hover:bg-[#0d625b] disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0f766e]"
+          >
+            {busy
+              ? "Generating..."
+              : target === "kaggle"
+                ? "Generate Kaggle notebook"
+                : "Generate Colab notebook"}
+          </button>
+          <a
+            href={
+              target === "kaggle"
+                ? "https://www.kaggle.com/code"
+                : "https://colab.research.google.com/#create=true"
+            }
+            target="_blank"
+            rel="noreferrer"
+            className="rounded border border-[#d6d2c9] bg-white px-4 py-2 text-sm font-medium text-[#16181d] hover:bg-[#f2f0ea] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0f766e]"
+          >
+            {target === "kaggle" ? "Open Kaggle" : "Open Google Colab"}
+          </a>
+        </div>
       </form>
     </section>
   );

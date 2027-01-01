@@ -220,6 +220,7 @@ describe("RemoteRuntimesSection", () => {
     expect(screen.getByLabelText("Runtime Name")).toHaveValue("Hugging Face Router");
     expect(endpointInput).toHaveValue("https://router.huggingface.co/v1");
     expect(screen.getByText(/Inference Providers permission/i)).toBeInTheDocument();
+    expect(screen.getByText(/HTTP 402/i)).toBeInTheDocument();
 
     const { rerender } = render(
       <RemoteRuntimesSection runtimes={[]} models={[model]} onRefresh={vi.fn()} />,

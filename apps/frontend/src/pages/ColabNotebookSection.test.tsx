@@ -310,6 +310,7 @@ describe("ColabNotebookSection", () => {
     fireEvent.click(screen.getByRole("button", { name: "Kaggle" }));
 
     expect(screen.getByText("Kaggle Free GPU")).toBeInTheDocument();
+    expect(screen.getByText("Recommended for free Kaggle (GPU T4 x2 / P100)")).toBeInTheDocument();
     expect(screen.getByText(/Kaggle policy warning:/i)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Generate Kaggle notebook" }));
 
@@ -319,6 +320,7 @@ describe("ColabNotebookSection", () => {
         modelName: "my-model",
       });
     });
+    expect(screen.getByText(/Upload it in Kaggle/i)).toBeInTheDocument();
     const body = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body));
     expect(body.target).toBe("kaggle");
   });

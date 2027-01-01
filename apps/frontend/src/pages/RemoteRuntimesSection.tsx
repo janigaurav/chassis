@@ -108,9 +108,10 @@ export function RemoteRuntimesSection({
       setEndpoint("https://router.huggingface.co/v1");
       setApiKey("");
       setPresetHint(
-        "Paste a fine-grained HF token with Inference Providers permission. " +
-          "When connecting a model, set Remote model ID to a router model such as " +
-          "Qwen/Qwen2.5-Coder-7B-Instruct.",
+        "Requires a fine-grained HF token with Inference Providers permission. Note: free HF " +
+          "accounts get $0/month in router credits (HTTP 402) unless you add prepaid credits, " +
+          "subscribe to HF PRO, or attach your own provider key (BYOK, e.g. Groq or DeepInfra). " +
+          "Set Remote model ID to a router model such as Qwen/Qwen2.5-Coder-7B-Instruct.",
       );
       return;
     }
