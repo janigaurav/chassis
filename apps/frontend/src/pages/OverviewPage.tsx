@@ -74,11 +74,9 @@ export function OverviewPage({
       ) : null}
 
       <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <article className="rounded border border-[#e2dfd7] bg-white p-4">
-          <p className="text-xs font-medium uppercase tracking-wider text-[#666d78]">
-            Control Plane
-          </p>
-          <p className="mt-2 text-lg font-semibold text-[#16181d]">
+        <article className="rounded-lg border border-[#e2dfd7] bg-white p-4">
+          <p className="text-xs font-medium text-[#5a606b]">Control plane</p>
+          <p className="mt-2 text-lg font-semibold text-[#16181d] tabular-nums">
             {health ? (health.status === "ok" ? "Online" : health.status) : "Checking..."}
           </p>
           <p className="mt-1 font-mono text-xs text-[#5a606b]">
@@ -88,10 +86,8 @@ export function OverviewPage({
           </p>
         </article>
 
-        <article className="rounded border border-[#e2dfd7] bg-white p-4">
-          <p className="text-xs font-medium uppercase tracking-wider text-[#666d78]">
-            Active Runtime
-          </p>
+        <article className="rounded-lg border border-[#e2dfd7] bg-white p-4">
+          <p className="text-xs font-medium text-[#5a606b]">Active runtime</p>
           <p className="mt-2 text-lg font-semibold text-[#16181d]">
             {active
               ? `${llama?.name} (${active.status})`
@@ -110,10 +106,8 @@ export function OverviewPage({
           </p>
         </article>
 
-        <article className="rounded border border-[#e2dfd7] bg-white p-4">
-          <p className="text-xs font-medium uppercase tracking-wider text-[#666d78]">
-            Inference Gateway
-          </p>
+        <article className="rounded-lg border border-[#e2dfd7] bg-white p-4">
+          <p className="text-xs font-medium text-[#5a606b]">Inference gateway</p>
           <p className="mt-2 text-lg font-semibold text-[#16181d]">
             {health?.gateway.status === "online" ? "Online" : health?.gateway.status ?? "Checking..."}
           </p>
@@ -122,10 +116,8 @@ export function OverviewPage({
           </p>
         </article>
 
-        <article className="rounded border border-[#e2dfd7] bg-white p-4">
-          <p className="text-xs font-medium uppercase tracking-wider text-[#666d78]">
-            Network & Auth
-          </p>
+        <article className="rounded-lg border border-[#e2dfd7] bg-white p-4">
+          <p className="text-xs font-medium text-[#5a606b]">Network &amp; auth</p>
           <p className="mt-2 text-lg font-semibold text-[#16181d]">
             {health?.privacy.external_access ? "External Enabled" : "Localhost Only"}
           </p>

@@ -99,7 +99,7 @@ export function Layout({
             </span>
             <div>
               <p className="text-sm font-semibold tracking-tight text-[#16181d]">Chassis</p>
-              <p className="text-xs text-[#5a606b]">Local LLM Control Plane</p>
+              <p className="text-xs text-[#5a606b]">Cloud GPU &amp; Local LLM</p>
             </div>
           </div>
           <span
@@ -118,7 +118,7 @@ export function Layout({
           </span>
         </div>
 
-        <nav aria-label="Primary" className="p-3 flex md:flex-col gap-1 overflow-x-auto">
+        <nav aria-label="Primary" className="p-4 flex md:flex-col gap-1 overflow-x-auto">
           {NAV_ITEMS.map((item) => {
             const active = item.id === activeSection;
             return (
@@ -127,7 +127,7 @@ export function Layout({
                 type="button"
                 aria-current={active ? "page" : undefined}
                 onClick={() => onSelectSection(item.id)}
-                className={`flex items-center justify-between gap-2 rounded px-3 py-2 text-left text-sm whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#0f766e] ${
+                className={`flex items-center justify-between gap-2 rounded-md px-3 py-2 text-left text-sm whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#0f766e] ${
                   active
                     ? "bg-[#eef5f3] text-[#0f766e] font-medium"
                     : "text-[#424852] hover:bg-[#f0eee8] hover:text-[#16181d]"
@@ -153,7 +153,7 @@ export function Layout({
         </div>
       </aside>
 
-      <main className="flex-1 min-w-0 p-5 md:p-8 max-w-6xl">
+      <main className="flex-1 min-w-0 p-5 md:p-8 max-w-7xl">
         {connectionError && activeSection !== "overview" ? (
           <div
             role="alert"

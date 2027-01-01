@@ -319,7 +319,7 @@ export function IntegrationsPage({
       ) : null}
 
       <section className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <article className="rounded border border-[#e2dfd7] bg-white p-5 space-y-4">
+        <article className="rounded-lg border border-[#e2dfd7] bg-white p-5 space-y-4">
           <h2 className="text-sm font-semibold text-[#16181d]">Gateway Endpoint & Local Key</h2>
 
           <div className="space-y-1">
@@ -331,7 +331,7 @@ export function IntegrationsPage({
               <button
                 type="button"
                 onClick={() => void copyText(gatewayUrl, "Base URL", "url")}
-                className="rounded border border-[#d6d2c9] bg-white px-3 py-2 text-xs font-medium text-[#16181d] hover:bg-[#f2f0ea]"
+                className="rounded border border-[#d6d2c9] bg-white px-3 py-2 text-xs font-medium text-[#16181d] hover:bg-[#f2f0ea] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#0f766e]"
               >
                 {copiedKey === "url" ? "Copied!" : "Copy"}
               </button>
@@ -350,7 +350,7 @@ export function IntegrationsPage({
                 <button
                   type="button"
                   onClick={() => void copyText(revealedKey, "API key", "key")}
-                  className="rounded border border-[#d6d2c9] bg-white px-3 py-2 text-xs font-medium text-[#16181d] hover:bg-[#f2f0ea]"
+                  className="rounded border border-[#d6d2c9] bg-white px-3 py-2 text-xs font-medium text-[#16181d] hover:bg-[#f2f0ea] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#0f766e]"
                 >
                   {copiedKey === "key" ? "Copied!" : "Copy"}
                 </button>
@@ -358,7 +358,7 @@ export function IntegrationsPage({
                 <button
                   type="button"
                   onClick={() => void handleRevealKey()}
-                  className="rounded border border-[#d6d2c9] bg-white px-3 py-2 text-xs font-medium text-[#16181d] hover:bg-[#f2f0ea]"
+                  className="rounded border border-[#d6d2c9] bg-white px-3 py-2 text-xs font-medium text-[#16181d] hover:bg-[#f2f0ea] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#0f766e]"
                 >
                   Reveal
                 </button>
@@ -366,7 +366,7 @@ export function IntegrationsPage({
               <button
                 type="button"
                 onClick={() => void handleRotateKey()}
-                className="rounded border border-[#d6d2c9] bg-white px-3 py-2 text-xs font-medium text-[#5a606b] hover:bg-[#f2f0ea]"
+                className="rounded border border-[#d6d2c9] bg-white px-3 py-2 text-xs font-medium text-[#5a606b] hover:bg-[#f2f0ea] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#0f766e]"
               >
                 Rotate
               </button>
@@ -473,8 +473,8 @@ export function IntegrationsPage({
                       {item.ready ? "ready" : item.runtime_status}
                     </span>
                     {item.fallback_alias ? (
-                      <span className="rounded border border-[#d6d2c9] bg-[#faf9f6] px-2 py-0.5 font-mono text-[11px] text-[#5a606b]">
-                        fallback: {item.fallback_alias}
+                      <span className="font-mono text-xs text-[#5a606b]">
+                        · fallback: {item.fallback_alias}
                       </span>
                     ) : null}
                   </div>
@@ -487,7 +487,7 @@ export function IntegrationsPage({
                       type="button"
                       disabled={busy}
                       onClick={() => void handleUseActiveModel(item.id, item.alias)}
-                      className="rounded border border-[#d6d2c9] bg-[#f7f6f2] px-2.5 py-1.5 text-xs font-medium text-[#16181d] hover:bg-[#efede7] disabled:opacity-50"
+                      className="rounded border border-[#d6d2c9] bg-[#f7f6f2] px-2.5 py-1.5 text-xs font-medium text-[#16181d] hover:bg-[#efede7] disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#0f766e]"
                     >
                       Use active ({primaryReadyInstance.model_name ?? "running"})
                     </button>
@@ -513,7 +513,7 @@ export function IntegrationsPage({
                     type="button"
                     disabled={busy}
                     onClick={() => void handleActivate(item.id)}
-                    className="rounded border border-[#0f766e] bg-[#eef7f5] px-3 py-1.5 text-xs font-medium text-[#0f766e] hover:bg-[#dfeeea] disabled:opacity-50"
+                    className="rounded border border-[#0f766e] bg-[#eef7f5] px-3 py-1.5 text-xs font-medium text-[#0f766e] hover:bg-[#dfeeea] disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#0f766e]"
                   >
                     {activatingId === item.id ? "Activating..." : "Activate"}
                   </button>
@@ -532,14 +532,9 @@ export function IntegrationsPage({
         )}
       </section>
 
-      <section className="rounded border border-[#e2dfd7] bg-white p-5 space-y-4">
+      <section className="rounded-lg border border-[#e2dfd7] bg-white p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h2 className="text-sm font-semibold text-[#16181d]">Coding Agent Configuration</h2>
-            <p className="mt-0.5 text-xs text-[#5a606b]">
-              Only tested integrations are shown here (OpenCode and curl).
-            </p>
-          </div>
+          <h2 className="text-sm font-semibold text-[#16181d]">Coding Agent Configuration</h2>
           <div className="flex flex-wrap gap-1.5">
             {(
               [

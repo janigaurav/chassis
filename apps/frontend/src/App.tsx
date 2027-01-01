@@ -31,8 +31,26 @@ import type {
 } from "./types/system";
 import type { NavSection } from "./utils/format";
 
+const VALID_SECTIONS: ReadonlySet<string> = new Set([
+  "overview",
+  "models",
+  "runtimes",
+  "integrations",
+  "monitoring",
+  "settings",
+  "logs",
+]);
+
+function readSectionFromHash(): NavSection {
+  if (typeof window === "undefined") {
+    return "overview";
+  }
+  const raw = window.location.hash.replace(/^#\/?/, "").trim();
+  return VALID_SECTIONS.has(raw) ? (raw as NavSection) : "overview";
+}
+
 export function App() {
-  const [activeSection, setActiveSection] = useState<NavSection>("overview");
+  const [activeSection, setActiveSection] = useState<NavSection>(() => readSectionFromHash());
   const [health, setHealth] = useState<SystemHealth | null>(null);
   const [info, setInfo] = useState<SystemInfo | null>(null);
   const [settingsData, setSettingsData] = useState<SettingsResponse | null>(null);
@@ -93,6 +111,24 @@ export function App() {
     void loadData();
   }, [loadData]);
 
+  useEffect(() => {
+    function handleHashChange() {
+      setActiveSection(readSectionFromHash());
+    }
+    window.addEventListener("hashchange", handleHashChange);
+    return () => window.removeEventListener("hashchange", handleHashChange);
+  }, []);
+
+  const selectSection = useCallback((section: NavSection) => {
+    setActiveSection(section);
+    if (typeof window !== "undefined") {
+      const nextHash = `#${section}`;
+      if (window.location.hash !== nextHash) {
+        window.history.pushState(null, "", nextHash);
+      }
+    }
+  }, []);
+
   const refreshRuntimesOnly = useCallback(async () => {
     try {
       const res = await fetchRuntimes();
@@ -116,7 +152,7 @@ export function App() {
 
   function handleLoadModelInRuntime(modelId: string) {
     setPreselectedModelId(modelId);
-    setActiveSection("runtimes");
+    selectSection("runtimes");
   }
 
   const isHealthy = health?.status === "ok" && !error;
@@ -129,7 +165,7 @@ export function App() {
   return (
     <Layout
       activeSection={activeSection}
-      onSelectSection={setActiveSection}
+      onSelectSection={selectSection}
       statusLabel={statusLabel}
       isHealthy={isHealthy}
       controlPlaneAddress={controlPlaneAddress}
@@ -171,7 +207,7 @@ export function App() {
           defaultParallelSlots={defaultParallelSlots}
           onPoll={refreshRuntimesOnly}
           onRefresh={loadData}
-          onOpenLogs={() => setActiveSection("logs")}
+          onOpenLogs={() => selectSection("logs")}
         />
       ) : null}
 

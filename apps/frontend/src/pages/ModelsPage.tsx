@@ -658,34 +658,16 @@ export function ModelsPage({
                   <div className="min-w-0 space-y-1">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="font-medium text-sm text-[#16181d]">{model.name}</span>
-                      {model.quantization ? (
-                        <span className="rounded border border-[#d6d2c9] bg-[#f7f6f2] px-1.5 py-0.5 font-mono text-xs text-[#424852]">
-                          {model.quantization}
-                        </span>
-                      ) : null}
-                      {model.parameters ? (
-                        <span className="rounded border border-[#d6d2c9] bg-[#f7f6f2] px-1.5 py-0.5 font-mono text-xs text-[#424852]">
-                          {model.parameters}
-                        </span>
-                      ) : null}
-                      {model.license ? (
-                        <span className="rounded border border-[#d6d2c9] bg-[#f7f6f2] px-1.5 py-0.5 font-mono text-xs text-[#424852]">
-                          {model.license}
-                        </span>
-                      ) : null}
+                      {[model.quantization, model.parameters, model.license, p.device, p.ctx_size ? `ctx ${p.ctx_size}` : null, p.embeddings ? "embeddings" : null]
+                        .filter(Boolean)
+                        .map((meta, idx) => (
+                          <span key={idx} className="font-mono text-xs text-[#5a606b]">
+                            · {meta}
+                          </span>
+                        ))}
                       {model.mmproj_path ? (
                         <span className="rounded border border-[#b9dfd6] bg-[#eef7f5] px-1.5 py-0.5 font-mono text-xs text-[#0f766e]">
                           MMProj
-                        </span>
-                      ) : null}
-                      {p.device ? (
-                        <span className="rounded border border-[#d6d2c9] bg-white px-1.5 py-0.5 font-mono text-xs text-[#0f766e]">
-                          {p.device}
-                        </span>
-                      ) : null}
-                      {p.ctx_size ? (
-                        <span className="rounded border border-[#d6d2c9] bg-white px-1.5 py-0.5 font-mono text-xs text-[#5a606b]">
-                          ctx {p.ctx_size}
                         </span>
                       ) : null}
                       {p.embeddings ? (

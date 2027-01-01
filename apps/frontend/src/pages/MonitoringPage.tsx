@@ -45,6 +45,16 @@ function LatencyBars({ requests }: { requests: GatewayRequestItem[] }) {
         role="img"
         aria-label="Recent gateway request latency chart"
       >
+        <line x1={0} y1={height - 4} x2={width} y2={height - 4} stroke="#e2dfd7" strokeWidth={1} />
+        <line
+          x1={0}
+          y1={Math.round((height - 20) / 2) + 12}
+          x2={width}
+          y2={Math.round((height - 20) / 2) + 12}
+          stroke="#efede7"
+          strokeWidth={1}
+          strokeDasharray="3 3"
+        />
         {series.map((item, idx) => {
           const barHeight = Math.max(4, (item.duration_ms / maxMs) * (height - 20));
           const x = idx * (barWidth + gap);
