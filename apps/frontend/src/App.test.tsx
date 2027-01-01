@@ -366,6 +366,19 @@ describe("App", () => {
           { status: 200 },
         );
       }
+      if (url === "/api/v1/settings/integrations/opencode" && init?.method === "POST") {
+        return new Response(
+          JSON.stringify({
+            path: "C:\\demo\\opencode.json",
+            backup_path: "C:\\demo\\opencode.json.chassis.bak",
+            updated_existing: true,
+            alias: "colab-qwen",
+            model: "chassis/colab-qwen",
+            gateway_url: "http://127.0.0.1:4000/v1",
+          }),
+          { status: 200 },
+        );
+      }
       if (url.startsWith("/api/v1/settings/api-key")) {
         return new Response(JSON.stringify(mockKeyMasked), { status: 200 });
       }
@@ -406,5 +419,25 @@ describe("App", () => {
         }),
       );
     });
+
+    fireEvent.click(screen.getByRole("button", { name: "Configure OpenCode" }));
+    await waitFor(() => {
+      expect(screen.getByRole("status")).toHaveTextContent(
+        "OpenCode configured at C:\\demo\\opencode.json (backup saved to C:\\demo\\opencode.json.chassis.bak).",
+      );
+    });
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/v1/settings/integrations/opencode",
+      expect.objectContaining({
+        method: "POST",
+        body: JSON.stringify({
+          scope: "global",
+          alias: "colab-qwen",
+          context_limit: 8192,
+          output_limit: 2048,
+          set_default_model: true,
+        }),
+      }),
+    );
   });
 });

@@ -11,8 +11,8 @@ Chassis exposes a single OpenAI-compatible gateway at `http://127.0.0.1:4000/v1`
 2. Open the dashboard at `http://127.0.0.1:8787`.
 3. In **Runtimes**, start a local `llama.cpp` model or connect a remote/Colab endpoint.
 4. In **API & Integrations**, create a model alias (or pick an existing one) and click **Activate** until it shows `ready`.
-5. Click **Reveal** on **Local API Key** so your local key (`ch_local_...`) fills into the generated snippet.
-6. Save the JSON snippet as `opencode.json` in your project directory (or `~/.config/opencode/opencode.json` for global use):
+5. In **API & Integrations -> Coding Agent Configuration**, click **Configure OpenCode** for one-click setup. Chassis writes `~/.config/opencode/opencode.json` (or a chosen project folder), inserts your real local API key automatically, and saves a `.chassis.bak` backup when updating an existing file.
+6. If you prefer manual setup, click **Reveal** on **Local API Key** and save the JSON snippet as `opencode.json`:
 
 ```json
 {

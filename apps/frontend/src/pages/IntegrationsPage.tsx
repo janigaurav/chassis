@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import {
   activateAlias,
+  configureOpenCode,
   createAlias,
   deleteAlias,
   fetchApiKeyInfo,
@@ -39,6 +40,10 @@ export function IntegrationsPage({
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [guide, setGuide] = useState<ClientGuide>("opencode");
+  const [ocScope, setOcScope] = useState<"global" | "project">("global");
+  const [ocProjectDir, setOcProjectDir] = useState("");
+  const [ocSetDefault, setOcSetDefault] = useState(true);
+  const [ocBusy, setOcBusy] = useState(false);
 
   useEffect(() => {
     if (models.length === 0) {
@@ -175,6 +180,32 @@ export function IntegrationsPage({
       setNotice("Generated a new local API key.");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not rotate API key.");
+    }
+  }
+
+  async function handleConfigureOpenCode() {
+    setError(null);
+    setNotice(null);
+    if (ocScope === "project" && !ocProjectDir.trim()) {
+      setError("Enter a project folder path for project scope.");
+      return;
+    }
+    setOcBusy(true);
+    try {
+      const res = await configureOpenCode({
+        scope: ocScope,
+        project_dir: ocScope === "project" ? ocProjectDir.trim() : undefined,
+        alias: primaryAlias,
+        context_limit: contextLimit,
+        output_limit: outputLimit,
+        set_default_model: ocSetDefault,
+      });
+      const backupNote = res.backup_path ? ` (backup saved to ${res.backup_path})` : "";
+      setNotice(`OpenCode configured at ${res.path}${backupNote}. Run 'opencode' to start.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to configure OpenCode.");
+    } finally {
+      setOcBusy(false);
     }
   }
 
@@ -469,32 +500,89 @@ export function IntegrationsPage({
         </div>
 
         {guide === "opencode" ? (
-          <ol className="list-decimal list-inside space-y-1 text-xs text-[#424852]">
-            <li>
-              Make sure your target alias above shows{" "}
-              <span className="font-mono text-[#0f766e]">ready</span> (click{" "}
-              <span className="font-medium text-[#16181d]">Activate</span> if needed).
-            </li>
-            <li>
-              Click <span className="font-medium text-[#16181d]">Reveal</span> on Local API Key
-              above so your real key fills into the snippet below.
-            </li>
-            <li>
-              Copy the JSON and save it as{" "}
-              <span className="font-mono text-[#16181d]">opencode.json</span> in your project
-              folder (or in{" "}
-              <span className="font-mono text-[#16181d]">~/.config/opencode/opencode.json</span>{" "}
-              for global use).
-            </li>
-            <li>
-              Run <span className="font-mono text-[#16181d]">opencode</span> in that folder, or
-              run a one-shot task with{" "}
-              <span className="font-mono text-[#16181d]">
-                opencode run --model chassis/{primaryAlias} --title test &quot;your prompt&quot;
-              </span>
-              .
-            </li>
-          </ol>
+          <div className="space-y-4">
+            <div className="rounded border border-[#cfe0dc] bg-[#f4f9f7] p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-xs font-semibold text-[#0f766e]">One-click OpenCode setup</h3>
+                  <p className="text-xs text-[#2d4a44]">
+                    Merges <span className="font-mono">provider.chassis</span> and your local API
+                    key into <span className="font-mono">opencode.json</span> (saves a{" "}
+                    <span className="font-mono">.bak</span> backup if the file exists).
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={ocBusy}
+                  onClick={() => void handleConfigureOpenCode()}
+                  className="rounded bg-[#0f766e] px-3.5 py-1.5 text-xs font-medium text-white hover:bg-[#0d625b] disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0f766e]"
+                >
+                  {ocBusy ? "Configuring..." : "Configure OpenCode"}
+                </button>
+              </div>
+              <div className="flex flex-wrap items-center gap-4 text-xs text-[#2d323b]">
+                <label className="inline-flex items-center gap-1.5">
+                  <input
+                    type="radio"
+                    name="opencode-scope"
+                    checked={ocScope === "global"}
+                    onChange={() => setOcScope("global")}
+                    className="accent-[#0f766e]"
+                  />
+                  Global (<span className="font-mono">~/.config/opencode/opencode.json</span>)
+                </label>
+                <label className="inline-flex items-center gap-1.5">
+                  <input
+                    type="radio"
+                    name="opencode-scope"
+                    checked={ocScope === "project"}
+                    onChange={() => setOcScope("project")}
+                    className="accent-[#0f766e]"
+                  />
+                  Project folder
+                </label>
+                <label className="inline-flex items-center gap-1.5">
+                  <input
+                    type="checkbox"
+                    checked={ocSetDefault}
+                    onChange={(e) => setOcSetDefault(e.target.checked)}
+                    className="accent-[#0f766e]"
+                  />
+                  Set <span className="font-mono">chassis/{primaryAlias}</span> as default
+                </label>
+              </div>
+              {ocScope === "project" ? (
+                <input
+                  type="text"
+                  aria-label="OpenCode project folder"
+                  value={ocProjectDir}
+                  onChange={(e) => setOcProjectDir(e.target.value)}
+                  placeholder="D:\Projects\my-app"
+                  className="w-full max-w-md rounded border border-[#d6d2c9] bg-white px-3 py-1.5 font-mono text-xs text-[#16181d] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#0f766e]"
+                />
+              ) : null}
+            </div>
+
+            <ol className="list-decimal list-inside space-y-1 text-xs text-[#424852]">
+              <li>
+                Make sure your target alias above shows{" "}
+                <span className="font-mono text-[#0f766e]">ready</span> (click{" "}
+                <span className="font-medium text-[#16181d]">Activate</span> if needed).
+              </li>
+              <li>
+                Click <span className="font-medium text-[#16181d]">Configure OpenCode</span> above
+                for one-click setup, or click <span className="font-medium text-[#16181d]">Reveal</span>{" "}
+                and copy the snippet manually.
+              </li>
+              <li>
+                Run <span className="font-mono text-[#16181d]">opencode</span> (or{" "}
+                <span className="font-mono text-[#16181d]">
+                  opencode run --model chassis/{primaryAlias} --title test &quot;your prompt&quot;
+                </span>
+                ).
+              </li>
+            </ol>
+          </div>
         ) : (
           <p className="text-xs text-[#424852]">
             Click <span className="font-medium text-[#16181d]">Reveal</span> above to insert your

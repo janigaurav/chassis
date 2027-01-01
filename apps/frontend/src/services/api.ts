@@ -441,6 +441,33 @@ export function rotateApiKey(): Promise<ApiKeyInfo> {
   });
 }
 
+export interface ConfigureOpenCodePayload {
+  scope: "global" | "project";
+  project_dir?: string;
+  alias: string;
+  context_limit: number;
+  output_limit: number;
+  set_default_model: boolean;
+}
+
+export interface ConfigureOpenCodeResponse {
+  path: string;
+  backup_path: string | null;
+  updated_existing: boolean;
+  alias: string;
+  model: string;
+  gateway_url: string;
+}
+
+export function configureOpenCode(
+  payload: ConfigureOpenCodePayload,
+): Promise<ConfigureOpenCodeResponse> {
+  return requestJson<ConfigureOpenCodeResponse>("/api/v1/settings/integrations/opencode", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
 export function fetchRecentRequests(limit = 15): Promise<{ requests: GatewayRequestItem[] }> {
   return requestJson<{ requests: GatewayRequestItem[] }>(`/api/v1/system/requests?limit=${limit}`);
 }
