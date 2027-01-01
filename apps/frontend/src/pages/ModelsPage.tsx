@@ -493,19 +493,12 @@ export function ModelsPage({
                                   j.repository === repo.id &&
                                   j.filename === fileBasename,
                               );
-                              const isAlreadyDownloaded =
-                                models.some(
-                                  (m) =>
-                                    m.repository === repo.id &&
-                                    m.filename === fileBasename &&
-                                    m.file_exists,
-                                ) ||
-                                downloads.some(
-                                  (j) =>
-                                    j.status === "completed" &&
-                                    j.repository === repo.id &&
-                                    j.filename === fileBasename,
-                                );
+                              const isAlreadyDownloaded = models.some(
+                                (m) =>
+                                  m.repository === repo.id &&
+                                  m.filename === fileBasename &&
+                                  m.file_exists,
+                              );
                               const insufficientSpace =
                                 file.size_bytes !== null &&
                                 repoFiles.disk.free_bytes < file.size_bytes + 64 * 1024 * 1024;

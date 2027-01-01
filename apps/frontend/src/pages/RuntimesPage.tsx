@@ -48,6 +48,9 @@ export function RuntimesPage({
   onOpenLogs,
 }: RuntimesPageProps) {
   const llama = runtimes.find((rt) => rt.type === "llama.cpp") ?? null;
+  const ggufModels = models.filter(
+    (m) => m.provider !== "ollama" && m.format.toUpperCase() === "GGUF",
+  );
 
   const [selectedModelId, setSelectedModelId] = useState<string>("");
   const [selectedPresetName, setSelectedPresetName] = useState<string>("");
@@ -86,10 +89,10 @@ export function RuntimesPage({
   useEffect(() => {
     if (preselectedModelId) {
       setSelectedModelId(preselectedModelId);
-    } else if (!selectedModelId && models.length > 0) {
-      setSelectedModelId(models[0].id);
+    } else if (!selectedModelId && ggufModels.length > 0) {
+      setSelectedModelId(ggufModels[0].id);
     }
-  }, [preselectedModelId, models, selectedModelId]);
+  }, [preselectedModelId, ggufModels, selectedModelId]);
 
   const modelPresets = presets.filter((p) => p.model_id === selectedModelId);
 
@@ -487,10 +490,10 @@ export function RuntimesPage({
                 onChange={(e) => setSelectedModelId(e.target.value)}
                 className="mt-1 w-full rounded border border-[#d6d2c9] bg-white px-3 py-2 text-sm text-[#16181d]"
               >
-                {models.length === 0 ? (
-                  <option value="">No registered models (import on Models page)</option>
+                {ggufModels.length === 0 ? (
+                  <option value="">No GGUF models (import on Models page)</option>
                 ) : null}
-                {models.map((m) => (
+                {ggufModels.map((m) => (
                   <option key={m.id} value={m.id}>
                     {m.name} {m.quantization ? `(${m.quantization})` : ""}
                   </option>
@@ -693,7 +696,10 @@ export function RuntimesPage({
               <button
                 type="submit"
                 disabled={
-                  busy || !llama.available || models.length === 0 || (isSameModelActive && isTransitioning)
+                  busy ||
+                  !llama.available ||
+                  ggufModels.length === 0 ||
+                  (isSameModelActive && isTransitioning)
                 }
                 className="rounded bg-[#0f766e] px-4 py-2 text-sm font-medium text-white hover:bg-[#0d625b] disabled:opacity-50"
               >
