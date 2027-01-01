@@ -26,13 +26,13 @@ Chassis exposes a single OpenAI-compatible gateway at `http://127.0.0.1:4000/v1`
         "apiKey": "<YOUR_LOCAL_API_KEY>"
       },
       "models": {
-        "coding-fast": {
-          "name": "coding-fast"
+        "chassis-default": {
+          "name": "chassis-default"
         }
       }
     }
   },
-  "model": "chassis/coding-fast"
+  "model": "chassis/chassis-default"
 }
 ```
 

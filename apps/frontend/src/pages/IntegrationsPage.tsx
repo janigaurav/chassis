@@ -32,7 +32,7 @@ export function IntegrationsPage({
   onRefresh,
   onApiKeyUpdated,
 }: IntegrationsPageProps) {
-  const [aliasName, setAliasName] = useState("coding-fast");
+  const [aliasName, setAliasName] = useState("chassis-default");
   const [selectedModelId, setSelectedModelId] = useState(models[0]?.id ?? "");
   const [busy, setBusy] = useState(false);
   const [activatingId, setActivatingId] = useState<string | null>(null);
@@ -65,7 +65,7 @@ export function IntegrationsPage({
     aliases.find((item) => item.enabled) ??
     aliases[0] ??
     null;
-  const primaryAlias = primaryAliasItem?.alias ?? "coding-fast";
+  const primaryAlias = primaryAliasItem?.alias ?? "chassis-default";
   const primaryModel = primaryAliasItem
     ? models.find((m) => m.id === primaryAliasItem.model_id) ?? null
     : null;
@@ -383,7 +383,7 @@ export function IntegrationsPage({
             <h2 className="text-sm font-semibold text-[#16181d]">Create Model Alias</h2>
             <InfoTip
               label="Model Aliases"
-              text="Stable model names (like coding-fast) used in OpenCode. Swap or fall back between local and cloud models here without editing agent config."
+              text="Stable model names (like chassis-default) used in OpenCode. Swap or fall back between local and cloud models here without editing agent config."
             />
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -396,7 +396,7 @@ export function IntegrationsPage({
                 type="text"
                 value={aliasName}
                 onChange={(e) => setAliasName(e.target.value)}
-                placeholder="coding-fast"
+                placeholder="chassis-default"
                 className="mt-1 w-full rounded border border-[#d6d2c9] bg-white px-3 py-2 font-mono text-sm text-[#16181d]"
               />
             </div>
@@ -443,7 +443,7 @@ export function IntegrationsPage({
         </div>
         {aliases.length === 0 ? (
           <p className="p-5 text-sm text-[#5a606b]">
-            No aliases configured yet. Create an alias such as coding-fast above so your coding
+            No aliases configured yet. Create an alias such as chassis-default above so your coding
             agent stays decoupled from specific model filenames.
           </p>
         ) : (
