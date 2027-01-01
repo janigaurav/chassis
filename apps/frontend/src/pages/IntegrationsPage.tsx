@@ -143,6 +143,44 @@ export function IntegrationsPage({
     }
   }
 
+  const readyInstances = runtimes
+    .map((rt) => rt.active_instance)
+    .filter((inst): inst is NonNullable<typeof inst> => Boolean(inst && inst.status === "ready"));
+  const primaryReadyInstance = readyInstances[0] ?? null;
+
+  async function handleModelChange(aliasId: string, modelId: string) {
+    setError(null);
+    setNotice(null);
+    try {
+      await updateAlias(aliasId, { model_id: modelId });
+      const chosen = models.find((m) => m.id === modelId);
+      setNotice(`Updated alias target to '${chosen?.name ?? modelId}'. Click Activate if needed.`);
+      onRefresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to change alias model.");
+    }
+  }
+
+  async function handleUseActiveModel(aliasId: string, aliasLabel: string) {
+    if (!primaryReadyInstance) {
+      return;
+    }
+    setError(null);
+    setNotice(null);
+    try {
+      await updateAlias(aliasId, {
+        model_id: primaryReadyInstance.model_id,
+        runtime_instance_id: primaryReadyInstance.id,
+      });
+      setNotice(
+        `Alias '${aliasLabel}' now points to running model '${primaryReadyInstance.model_name ?? primaryReadyInstance.model_id}'.`,
+      );
+      onRefresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to bind alias to active model.");
+    }
+  }
+
   async function handleFallbackChange(aliasId: string, fallbackAlias: string) {
     setError(null);
     setNotice(null);
@@ -409,7 +447,22 @@ export function IntegrationsPage({
                     <span className="font-mono text-sm font-semibold text-[#16181d]">
                       {item.alias}
                     </span>
-                    <span className="text-xs text-[#5a606b]">-&gt; {item.model_name}</span>
+                    <span className="text-xs text-[#5a606b]">-&gt;</span>
+                    <select
+                      aria-label={`Target model for ${item.alias}`}
+                      value={item.model_id}
+                      onChange={(e) => void handleModelChange(item.id, e.target.value)}
+                      className="rounded border border-[#d6d2c9] bg-white px-2 py-1 text-xs text-[#16181d] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#0f766e]"
+                    >
+                      {!models.some((m) => m.id === item.model_id) ? (
+                        <option value={item.model_id}>{item.model_name ?? item.model_id}</option>
+                      ) : null}
+                      {models.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.name}
+                        </option>
+                      ))}
+                    </select>
                     <span
                       className={`rounded border px-2 py-0.5 font-mono text-xs ${
                         item.ready
@@ -427,6 +480,18 @@ export function IntegrationsPage({
                   </div>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
+                  {!item.ready &&
+                  primaryReadyInstance &&
+                  primaryReadyInstance.model_id !== item.model_id ? (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void handleUseActiveModel(item.id, item.alias)}
+                      className="rounded border border-[#d6d2c9] bg-[#f7f6f2] px-2.5 py-1.5 text-xs font-medium text-[#16181d] hover:bg-[#efede7] disabled:opacity-50"
+                    >
+                      Use active ({primaryReadyInstance.model_name ?? "running"})
+                    </button>
+                  ) : null}
                   {aliases.length > 1 ? (
                     <select
                       aria-label={`Fallback alias for ${item.alias}`}

@@ -417,7 +417,13 @@ export function deleteAlias(aliasId: string): Promise<{ deleted: boolean; id: st
 
 export function updateAlias(
   aliasId: string,
-  payload: { fallback_alias?: string | null; enabled?: boolean; priority?: number },
+  payload: {
+    model_id?: string;
+    runtime_instance_id?: string;
+    fallback_alias?: string | null;
+    enabled?: boolean;
+    priority?: number;
+  },
 ): Promise<{ alias: AliasItem }> {
   return requestJson<{ alias: AliasItem }>(`/api/v1/aliases/${aliasId}`, {
     method: "PUT",
