@@ -137,4 +137,19 @@ describe("IntegrationsPage alias switching", () => {
     fireEvent.keyDown(document, { key: "Escape" });
     expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
   });
+
+  it("shows disabled Active state on already-ready aliases", () => {
+    render(
+      <IntegrationsPage
+        aliases={[{ ...aliasUnready, ready: true, runtime_status: "ready" }]}
+        models={[modelA]}
+        runtimes={[runtimeWithActiveB]}
+        apiKeyInfo={null}
+        onRefresh={vi.fn()}
+        onApiKeyUpdated={vi.fn()}
+      />,
+    );
+    const activeBtn = screen.getByRole("button", { name: "Active" });
+    expect(activeBtn).toBeDisabled();
+  });
 });

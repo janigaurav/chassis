@@ -522,11 +522,19 @@ export function IntegrationsPage({
                   ) : null}
                   <button
                     type="button"
-                    disabled={busy}
+                    disabled={busy || item.ready}
                     onClick={() => void handleActivate(item.id)}
-                    className="rounded border border-[#0f766e] bg-[#eef7f5] px-3 py-1.5 text-xs font-medium text-[#0f766e] hover:bg-[#dfeeea] disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#0f766e]"
+                    className={`rounded border px-3 py-1.5 text-xs font-medium focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#0f766e] ${
+                      item.ready
+                        ? "border-[#b9dfd6] bg-[#eef7f5] text-[#0f766e] opacity-80"
+                        : "border-[#0f766e] bg-[#eef7f5] text-[#0f766e] hover:bg-[#dfeeea] disabled:opacity-50"
+                    }`}
                   >
-                    {activatingId === item.id ? "Activating..." : "Activate"}
+                    {activatingId === item.id
+                      ? "Activating..."
+                      : item.ready
+                        ? "Active"
+                        : "Activate"}
                   </button>
                   <button
                     type="button"
