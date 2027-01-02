@@ -128,12 +128,12 @@ export function OverviewPage({
           </p>
         </article>
 
-        <article className="rounded-lg border border-[#e2dfd7] bg-white p-4">
+        <article className="min-w-0 rounded-lg border border-[#e2dfd7] bg-white p-4">
           <p className="text-xs font-medium text-[#5a606b]">Inference gateway</p>
           <p className="mt-2 text-lg font-semibold text-[#16181d]">
             {health?.gateway.status === "online" ? "Online" : health?.gateway.status ?? "Checking..."}
           </p>
-          <p className="mt-1 font-mono text-xs text-[#5a606b]">
+          <p className="mt-1 font-mono text-xs text-[#5a606b] break-all">
             {health ? `http://${health.gateway.host}:${health.gateway.port}/v1` : "127.0.0.1:4000/v1"}
           </p>
         </article>
@@ -175,17 +175,17 @@ export function OverviewPage({
 
           {!active && externalActive?.active_instance ? (
             <dl className="mt-3 space-y-2 text-sm">
-              <div className="flex justify-between gap-4 border-b border-[#f0ede6] pb-2">
+              <div className="flex flex-wrap justify-between gap-x-4 gap-y-1 border-b border-[#f0ede6] pb-2">
                 <dt className="text-[#5a606b]">Runtime</dt>
-                <dd className="font-mono text-right text-[#16181d]">{externalActive.name}</dd>
+                <dd className="min-w-0 font-mono text-right text-[#16181d] break-all">{externalActive.name}</dd>
               </div>
-              <div className="flex justify-between gap-4 border-b border-[#f0ede6] pb-2">
+              <div className="flex flex-wrap justify-between gap-x-4 gap-y-1 border-b border-[#f0ede6] pb-2">
                 <dt className="text-[#5a606b]">Endpoint</dt>
-                <dd className="truncate font-mono text-xs text-right text-[#16181d]">
+                <dd className="min-w-0 truncate font-mono text-xs text-right text-[#16181d]">
                   {externalActive.active_instance.endpoint ?? externalActive.endpoint}
                 </dd>
               </div>
-              <div className="flex justify-between gap-4">
+              <div className="flex flex-wrap justify-between gap-x-4 gap-y-1">
                 <dt className="text-[#5a606b]">Status</dt>
                 <dd className="font-mono text-right text-[#0f766e]">
                   {externalActive.active_instance.status}
@@ -205,27 +205,27 @@ export function OverviewPage({
                   !active && externalActive?.active_instance ? "mt-4 border-t border-[#f0ede6] pt-4" : "mt-4"
                 }`}
               >
-                <div className="flex justify-between gap-4 border-b border-[#f0ede6] pb-2">
+                <div className="flex flex-wrap justify-between gap-x-4 gap-y-1 border-b border-[#f0ede6] pb-2">
                   <dt className="text-[#5a606b]">Operating System</dt>
-                  <dd className="font-mono text-right text-[#16181d]">
+                  <dd className="min-w-0 font-mono text-right text-[#16181d] break-words">
                     {info.os.system} {info.os.release} ({info.os.architecture})
                   </dd>
                 </div>
-                <div className="flex justify-between gap-4 border-b border-[#f0ede6] pb-2">
+                <div className="flex flex-wrap justify-between gap-x-4 gap-y-1 border-b border-[#f0ede6] pb-2">
                   <dt className="text-[#5a606b]">Processor</dt>
-                  <dd className="font-mono text-right text-[#16181d]">
+                  <dd className="min-w-0 font-mono text-right text-[#16181d]">
                     {info.cpu.logical_cores} logical / {info.cpu.physical_cores} physical cores
                   </dd>
                 </div>
-                <div className="flex justify-between gap-4 border-b border-[#f0ede6] pb-2">
+                <div className="flex flex-wrap justify-between gap-x-4 gap-y-1 border-b border-[#f0ede6] pb-2">
                   <dt className="text-[#5a606b]">System Memory</dt>
-                  <dd className="font-mono text-right text-[#16181d]">
+                  <dd className="min-w-0 font-mono text-right text-[#16181d]">
                     {formatBytes(info.memory.available_bytes)} free / {formatBytes(info.memory.total_bytes)}
                   </dd>
                 </div>
-                <div className="flex justify-between gap-4">
+                <div className="flex flex-wrap justify-between gap-x-4 gap-y-1">
                   <dt className="text-[#5a606b]">Backends</dt>
-                  <dd className="font-mono text-right text-[#16181d]">
+                  <dd className="min-w-0 font-mono text-right text-[#16181d] break-words">
                     {info.available_backends.join(", ")}
                   </dd>
                 </div>
@@ -236,21 +236,21 @@ export function OverviewPage({
           ) : null}
         </article>
 
-        <article className="rounded border border-[#e2dfd7] bg-white p-5">
+        <article className="min-w-0 rounded border border-[#e2dfd7] bg-white p-5">
           <h2 className="text-sm font-semibold text-[#16181d]">Recent Gateway Requests</h2>
           {recentRequests.length === 0 ? (
             <p className="mt-3 text-sm text-[#5a606b]">
-              No requests routed through {gatewayUrl.replace(/^https?:\/\//, "")} yet. Create an
-              alias in API & Integrations to connect a coding agent.
+              No requests routed through {gatewayUrl.replace(/^https?:\/\//, "")} yet. Configure
+              OpenCode or copy the snippet in API & Integrations to connect a coding agent.
             </p>
           ) : (
             <div className="mt-3 divide-y divide-[#f0ede6] text-xs">
               {recentRequests.slice(0, 6).map((req) => (
-                <div key={req.request_id} className="py-2 flex items-center justify-between gap-3">
-                  <span className="font-mono text-[#16181d]">
+                <div key={req.request_id} className="py-2 flex flex-wrap items-center justify-between gap-2">
+                  <span className="min-w-0 font-mono text-[#16181d] break-all">
                     {req.alias || "(missing)"} {req.stream ? "[SSE]" : ""}
                   </span>
-                  <span className="font-mono text-[#5a606b]">
+                  <span className="font-mono text-[#5a606b] shrink-0">
                     HTTP {req.status_code} | {req.duration_ms} ms
                   </span>
                 </div>

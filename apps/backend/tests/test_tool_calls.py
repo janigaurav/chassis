@@ -13,7 +13,6 @@ from app.core.config import ChassisConfig
 from app.gateway.app import create_gateway_app
 from app.gateway.sanitizer import sanitize_chat_completion_payload
 from app.main import create_app
-from app.models.alias import ModelAlias
 from app.models.model import Model
 from app.models.runtime import Runtime, RuntimeInstance
 from app.runtimes.base import RuntimeInstanceHandle, RuntimeState
@@ -264,19 +263,9 @@ def test_gateway_tool_call_roundtrip_and_sse_ttft(test_config: ChassisConfig) ->
                     config_json={},
                     started_at=datetime.now(UTC),
                 )
-                alias = ModelAlias(
-                    id="alias-tool",
-                    alias="mcp-coder",
-                    model_id=model.id,
-                    runtime_instance_id=inst.id,
-                    enabled=True,
-                    priority=100,
-                )
                 db.add(model)
                 db.flush()
                 db.add(inst)
-                db.flush()
-                db.add(alias)
                 db.commit()
 
             handle = RuntimeInstanceHandle(
@@ -302,7 +291,7 @@ def test_gateway_tool_call_roundtrip_and_sse_ttft(test_config: ChassisConfig) ->
                 "/v1/chat/completions",
                 headers=headers,
                 json={
-                    "model": "mcp-coder",
+                    "model": "chassis-default",
                     "messages": [{"role": "user", "content": "Edit a.py"}],
                     "tools": [MCP_TOOL_SCHEMA],
                     "tool_choice": "auto",
@@ -311,7 +300,7 @@ def test_gateway_tool_call_roundtrip_and_sse_ttft(test_config: ChassisConfig) ->
             )
             assert res1.status_code == 200
             body1 = res1.json()
-            assert body1["model"] == "mcp-coder"
+            assert body1["model"] == "chassis-default"
             assert body1["choices"][0]["finish_reason"] == "tool_calls"
             assert body1["choices"][0]["message"]["tool_calls"][0]["id"] == "call_mcp_1"
             assert fake.seen_bodies[0]["tools"] == [MCP_TOOL_SCHEMA]
@@ -322,7 +311,7 @@ def test_gateway_tool_call_roundtrip_and_sse_ttft(test_config: ChassisConfig) ->
                 "/v1/chat/completions",
                 headers=headers,
                 json={
-                    "model": "mcp-coder",
+                    "model": "chassis-default",
                     "messages": [
                         {"role": "user", "content": "Edit a.py"},
                         body1["choices"][0]["message"],
@@ -334,13 +323,13 @@ def test_gateway_tool_call_roundtrip_and_sse_ttft(test_config: ChassisConfig) ->
             assert res2.status_code == 200
             assert res2.json()["choices"][0]["message"]["content"] == "MCP edit complete."
 
-            # 3. SSE streaming tool call chunks rewrite alias & record TTFT
+            # 3. SSE streaming tool call chunks rewrite model & record TTFT
             with gw.stream(
                 "POST",
                 "/v1/chat/completions",
                 headers=headers,
                 json={
-                    "model": "mcp-coder",
+                    "model": "chassis-default",
                     "messages": [{"role": "user", "content": "Edit a.py"}],
                     "tools": [MCP_TOOL_SCHEMA],
                     "stream": True,
@@ -350,7 +339,7 @@ def test_gateway_tool_call_roundtrip_and_sse_ttft(test_config: ChassisConfig) ->
                 lines = [ln for ln in stream_res.iter_lines() if ln.startswith("data:")]
             assert lines[-1] == "data: [DONE]"
             first_chunk = json.loads(lines[0][5:].strip())
-            assert first_chunk["model"] == "mcp-coder"
+            assert first_chunk["model"] == "chassis-default"
             assert first_chunk["choices"][0]["delta"]["tool_calls"][0]["function"]["name"] == (
                 "mcp_fs_edit"
             )

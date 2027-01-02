@@ -126,7 +126,7 @@ def read_api_key(
 class ConfigureOpenCodeRequest(BaseModel):
     scope: Literal["global", "project"] = "global"
     project_dir: str | None = Field(default=None, max_length=1024)
-    alias: str = Field(..., min_length=1, max_length=128)
+    alias: str = Field(default="chassis-default", min_length=1, max_length=128)
     context_limit: int = Field(default=8192, ge=256, le=1048576)
     output_limit: int = Field(default=2048, ge=64, le=131072)
     set_default_model: bool = True

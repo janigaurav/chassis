@@ -139,9 +139,9 @@ describe("RuntimesPage polish", () => {
       />,
     );
 
-    const ctxInput = screen.getByLabelText("Context Size") as HTMLInputElement;
+    const ctxSelect = screen.getByLabelText("Context Size") as HTMLSelectElement;
     const parallelInput = screen.getByLabelText("Parallel Slots") as HTMLInputElement;
-    expect(ctxInput.value).toBe("16384");
+    expect(ctxSelect.value).toBe("16384");
     expect(parallelInput.value).toBe("2");
 
     expect(screen.getByRole("option", { name: "Custom / saved model profile" })).toBeInTheDocument();
@@ -152,6 +152,8 @@ describe("RuntimesPage polish", () => {
     expect((screen.getByLabelText("KV Cache Type (K)") as HTMLSelectElement).value).toBe("q4_1");
     expect((screen.getByLabelText("KV Cache Type (V)") as HTMLSelectElement).value).toBe("q8_0");
 
+    fireEvent.change(ctxSelect, { target: { value: "custom" } });
+    const ctxInput = screen.getByLabelText("Context Size") as HTMLInputElement;
     fireEvent.change(ctxInput, { target: { value: "128" } });
     fireEvent.submit(ctxInput.closest("form")!);
 

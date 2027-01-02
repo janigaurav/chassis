@@ -1,5 +1,4 @@
 import type {
-  AliasItem,
   ApiKeyInfo,
   DownloadJobItem,
   GatewayRequestItem,
@@ -19,6 +18,41 @@ import type {
   UpdateCheckResponse,
 } from "../types/system";
 
+export class ApiHttpError extends Error {
+  status: number;
+
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = "ApiHttpError";
+    this.status = status;
+  }
+}
+
+async function extractErrorMessage(response: Response): Promise<string> {
+  let message = `Request failed (${response.status})`;
+  try {
+    const data = (await response.json()) as {
+      detail?: string | Array<{ msg?: string; loc?: Array<string | number> }>;
+    };
+    if (typeof data.detail === "string" && data.detail.trim()) {
+      message = data.detail;
+    } else if (Array.isArray(data.detail) && data.detail.length > 0) {
+      const formatted = data.detail
+        .map((item) => {
+          const loc = Array.isArray(item.loc) ? item.loc.join(".") : "";
+          return loc && item.msg ? `${loc}: ${item.msg}` : (item.msg ?? "");
+        })
+        .filter(Boolean);
+      if (formatted.length > 0) {
+        message = formatted.join("; ");
+      }
+    }
+  } catch {
+    // Keep status message fallback when error body is not JSON.
+  }
+  return message;
+}
+
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, {
     headers: {
@@ -28,28 +62,7 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
   });
 
   if (!response.ok) {
-    let message = `Request failed (${response.status})`;
-    try {
-      const data = (await response.json()) as {
-        detail?: string | Array<{ msg?: string; loc?: Array<string | number> }>;
-      };
-      if (typeof data.detail === "string" && data.detail.trim()) {
-        message = data.detail;
-      } else if (Array.isArray(data.detail) && data.detail.length > 0) {
-        const formatted = data.detail
-          .map((item) => {
-            const loc = Array.isArray(item.loc) ? item.loc.join(".") : "";
-            return loc && item.msg ? `${loc}: ${item.msg}` : (item.msg ?? "");
-          })
-          .filter(Boolean);
-        if (formatted.length > 0) {
-          message = formatted.join("; ");
-        }
-      }
-    } catch {
-      // Keep status message fallback when error body is not JSON.
-    }
-    throw new Error(message);
+    throw new ApiHttpError(await extractErrorMessage(response), response.status);
   }
 
   return (await response.json()) as T;
@@ -81,8 +94,82 @@ export function applyUpdate(): Promise<UpdateApplyResponse> {
   });
 }
 
+export type LogStreamEvent =
+  | { type: "snapshot"; payload: LogsResponse }
+  | { type: "append"; payload: LogsResponse };
+
+export async function streamLogs(
+  url: string,
+  signal: AbortSignal,
+  onEvent: (event: LogStreamEvent) => void,
+): Promise<void> {
+  const response = await fetch(url, {
+    cache: "no-store",
+    headers: { Accept: "text/event-stream" },
+    signal,
+  });
+
+  if (!response.ok) {
+    throw new ApiHttpError(await extractErrorMessage(response), response.status);
+  }
+  if (!response.body) {
+    throw new Error("Streaming response body is unavailable.");
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let eventName = "message";
+  let dataLines: string[] = [];
+
+  const flushEvent = () => {
+    if (dataLines.length === 0) {
+      eventName = "message";
+      return;
+    }
+    const raw = dataLines.join("\n");
+    const kind = eventName === "append" ? "append" : "snapshot";
+    eventName = "message";
+    dataLines = [];
+    onEvent({ type: kind, payload: JSON.parse(raw) as LogsResponse });
+  };
+
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) {
+        break;
+      }
+      buffer += decoder.decode(value, { stream: true });
+      let nlIndex = buffer.indexOf("\n");
+      while (nlIndex !== -1) {
+        const line = buffer.slice(0, nlIndex).replace(/\r$/, "");
+        buffer = buffer.slice(nlIndex + 1);
+        if (line === "") {
+          flushEvent();
+        } else if (line.startsWith(":")) {
+          // SSE keepalive comment.
+        } else if (line.startsWith("event:")) {
+          eventName = line.slice(6).trim() || "message";
+        } else if (line.startsWith("data:")) {
+          dataLines.push(line.slice(5).trimStart());
+        }
+        nlIndex = buffer.indexOf("\n");
+      }
+    }
+  } finally {
+    await reader.cancel().catch(() => {});
+  }
+}
+
 export function fetchSystemLogs(lines = 120): Promise<LogsResponse> {
-  return requestJson<LogsResponse>(`/api/v1/system/logs?lines=${lines}`);
+  return requestJson<LogsResponse>(`/api/v1/system/logs?lines=${lines}`, {
+    cache: "no-store",
+  });
+}
+
+export function getSystemLogsStreamUrl(lines = 150): string {
+  return `/api/v1/system/logs/stream?lines=${lines}`;
 }
 
 export function fetchSettings(): Promise<SettingsResponse> {
@@ -103,20 +190,21 @@ export function fetchModels(): Promise<{ models: ModelItem[] }> {
 }
 
 export function importModels(
-  path: string,
+  path?: string,
   recursive = true,
 ): Promise<{
   imported_count: number;
   presets?: { presets_imported: number; models_matched: number } | null;
   models: ModelItem[];
 }> {
+  const trimmed = path?.trim();
   return requestJson<{
     imported_count: number;
     presets?: { presets_imported: number; models_matched: number } | null;
     models: ModelItem[];
   }>("/api/v1/models/import", {
     method: "POST",
-    body: JSON.stringify({ path, recursive }),
+    body: JSON.stringify({ path: trimmed ? trimmed : null, recursive }),
   });
 }
 
@@ -137,10 +225,17 @@ export function importPresets(
   );
 }
 
-export function deleteModel(modelId: string): Promise<{ deleted: boolean; id: string }> {
-  return requestJson<{ deleted: boolean; id: string }>(`/api/v1/models/${modelId}`, {
-    method: "DELETE",
-  });
+export function deleteModel(
+  modelId: string,
+  deleteFile = false,
+): Promise<{ deleted: boolean; id: string; file_deleted?: boolean }> {
+  const qs = deleteFile ? "?delete_file=true" : "";
+  return requestJson<{ deleted: boolean; id: string; file_deleted?: boolean }>(
+    `/api/v1/models/${modelId}${qs}`,
+    {
+      method: "DELETE",
+    },
+  );
 }
 
 export function searchHfModels(
@@ -207,11 +302,23 @@ export function resumeModelDownload(
 export function cancelModelDownload(
   jobId: string,
   deletePartial = false,
-): Promise<{ job: DownloadJobItem }> {
-  const qs = deletePartial ? "?delete_partial=true" : "";
-  return requestJson<{ job: DownloadJobItem }>(`/api/v1/models/downloads/${jobId}${qs}`, {
-    method: "DELETE",
-  });
+  remove = false,
+): Promise<{ job: DownloadJobItem; removed?: boolean }> {
+  const params = new URLSearchParams();
+  if (deletePartial) {
+    params.set("delete_partial", "true");
+  }
+  if (remove) {
+    params.set("remove", "true");
+  }
+  const query = params.toString();
+  const qs = query ? `?${query}` : "";
+  return requestJson<{ job: DownloadJobItem; removed?: boolean }>(
+    `/api/v1/models/downloads/${jobId}${qs}`,
+    {
+      method: "DELETE",
+    },
+  );
 }
 
 export function fetchRuntimes(): Promise<{ runtimes: RuntimeItem[] }> {
@@ -383,7 +490,13 @@ export function restartRuntime(
 }
 
 export function fetchRuntimeLogs(runtimeId: string, lines = 120): Promise<LogsResponse> {
-  return requestJson<LogsResponse>(`/api/v1/runtimes/${runtimeId}/logs?lines=${lines}`);
+  return requestJson<LogsResponse>(`/api/v1/runtimes/${runtimeId}/logs?lines=${lines}`, {
+    cache: "no-store",
+  });
+}
+
+export function getRuntimeLogsStreamUrl(runtimeId: string, lines = 150): string {
+  return `/api/v1/runtimes/${runtimeId}/logs/stream?lines=${lines}`;
 }
 
 export function checkRuntimeHealth(
@@ -415,49 +528,6 @@ export function testRuntimeCompletion(
   );
 }
 
-export function fetchAliases(): Promise<{ aliases: AliasItem[] }> {
-  return requestJson<{ aliases: AliasItem[] }>("/api/v1/aliases");
-}
-
-export function createAlias(payload: {
-  alias: string;
-  model_id: string;
-  priority?: number;
-}): Promise<{ alias: AliasItem }> {
-  return requestJson<{ alias: AliasItem }>("/api/v1/aliases", {
-    method: "POST",
-    body: JSON.stringify(payload),
-  });
-}
-
-export function deleteAlias(aliasId: string): Promise<{ deleted: boolean; id: string }> {
-  return requestJson<{ deleted: boolean; id: string }>(`/api/v1/aliases/${aliasId}`, {
-    method: "DELETE",
-  });
-}
-
-export function updateAlias(
-  aliasId: string,
-  payload: {
-    model_id?: string;
-    runtime_instance_id?: string;
-    fallback_alias?: string | null;
-    enabled?: boolean;
-    priority?: number;
-  },
-): Promise<{ alias: AliasItem }> {
-  return requestJson<{ alias: AliasItem }>(`/api/v1/aliases/${aliasId}`, {
-    method: "PUT",
-    body: JSON.stringify(payload),
-  });
-}
-
-export function activateAlias(aliasId: string): Promise<{ alias: AliasItem }> {
-  return requestJson<{ alias: AliasItem }>(`/api/v1/aliases/${aliasId}/activate`, {
-    method: "POST",
-  });
-}
-
 export function fetchApiKeyInfo(reveal = false): Promise<ApiKeyInfo> {
   return requestJson<ApiKeyInfo>(`/api/v1/settings/api-key?reveal=${reveal ? "true" : "false"}`);
 }
@@ -471,7 +541,7 @@ export function rotateApiKey(): Promise<ApiKeyInfo> {
 export interface ConfigureOpenCodePayload {
   scope: "global" | "project";
   project_dir?: string;
-  alias: string;
+  alias?: string;
   context_limit: number;
   output_limit: number;
   set_default_model: boolean;

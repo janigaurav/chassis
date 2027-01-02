@@ -184,22 +184,13 @@ def test_gateway_auth_aliases_and_streaming(
 
             imp = ctrl.post("/api/v1/models/import", json={"path": str(model_file)}).json()
             model_id = imp["models"][0]["id"]
-
-            alias_res = ctrl.post(
-                "/api/v1/aliases",
-                json={"alias": "coding-fast", "model_id": model_id},
+            rt_id = next(
+                rt["id"]
+                for rt in ctrl.get("/api/v1/runtimes").json()["runtimes"]
+                if rt["type"] == "llama.cpp"
             )
-            assert alias_res.status_code == 201
-            alias_id = alias_res.json()["alias"]["id"]
 
-            gw_cfg = test_config.model_copy(
-                update={
-                    "gateway": test_config.gateway.model_copy(
-                        update={"auto_activate_alias": False}
-                    )
-                }
-            )
-            gateway_app = create_gateway_app(gw_cfg, shared_app=control_app)
+            gateway_app = create_gateway_app(test_config, shared_app=control_app)
             with TestClient(gateway_app) as gw:
                 unauth = gw.get("/v1/models")
                 assert unauth.status_code == 401
@@ -210,24 +201,31 @@ def test_gateway_auth_aliases_and_streaming(
                 not_loaded = gw.post(
                     "/v1/chat/completions",
                     headers=headers,
-                    json={"model": "coding-fast", "messages": [{"role": "user", "content": "hi"}]},
+                    json={
+                        "model": "chassis-default",
+                        "messages": [{"role": "user", "content": "hi"}],
+                    },
                 )
                 assert not_loaded.status_code == 503
                 assert not_loaded.json()["error"]["code"] == "model_not_loaded"
 
-                act = ctrl.post(f"/api/v1/aliases/{alias_id}/activate")
-                assert act.status_code == 200
-                assert act.json()["alias"]["ready"] is True
+                started = ctrl.post(
+                    f"/api/v1/runtimes/{rt_id}/start",
+                    json={"model_id": model_id},
+                )
+                assert started.status_code == 200
+                assert started.json()["instance"]["status"] == "ready"
 
                 models_res = gw.get("/v1/models", headers=headers)
                 assert models_res.status_code == 200
-                assert models_res.json()["data"][0]["id"] == "coding-fast"
+                assert models_res.json()["data"][0]["id"] == "chassis-default"
+                assert models_res.json()["data"][0]["chassis"]["ready"] is True
 
                 unknown = gw.post(
                     "/v1/chat/completions",
                     headers=headers,
                     json={
-                        "model": "missing-alias",
+                        "model": "missing-model",
                         "messages": [{"role": "user", "content": "hi"}],
                     },
                 )
@@ -238,13 +236,13 @@ def test_gateway_auth_aliases_and_streaming(
                     "/v1/chat/completions",
                     headers=headers,
                     json={
-                        "model": "coding-fast",
+                        "model": "chassis-default",
                         "messages": [{"role": "user", "content": "hi"}],
                         "max_completion_tokens": 32,
                     },
                 )
                 assert chat.status_code == 200
-                assert chat.json()["model"] == "coding-fast"
+                assert chat.json()["model"] == "chassis-default"
                 assert chat.json()["choices"][0]["message"]["content"] == "OK"
                 assert captured[-1]["model"] == "Qwen3-4B-Q4_K_M"
                 assert captured[-1]["max_tokens"] == 32
@@ -254,14 +252,14 @@ def test_gateway_auth_aliases_and_streaming(
                     "/v1/chat/completions",
                     headers=headers,
                     json={
-                        "model": "coding-fast",
+                        "model": "chassis-default",
                         "messages": [{"role": "user", "content": "stream"}],
                         "stream": True,
                     },
                 ) as sse:
                     assert sse.status_code == 200
                     lines = [line for line in sse.iter_lines() if line]
-                    assert any('"model":"coding-fast"' in line for line in lines)
+                    assert any('"model":"chassis-default"' in line for line in lines)
                     assert lines[-1] == "data: [DONE]"
 
                 rotated = ctrl.post("/api/v1/settings/api-key/rotate").json()

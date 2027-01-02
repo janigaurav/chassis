@@ -33,7 +33,10 @@ router = APIRouter(prefix="/models", tags=["models"])
 
 
 class ImportModelsRequest(BaseModel):
-    path: str = Field(..., min_length=1, description="Local GGUF file or directory path")
+    path: str | None = Field(
+        default=None,
+        description="Local GGUF file or directory path (defaults to configured models directory)",
+    )
     recursive: bool = True
 
 
@@ -168,12 +171,18 @@ def cancel_download_endpoint(
     db: Annotated[Session, Depends(get_db)],
     download_manager: Annotated[DownloadManager, Depends(get_download_manager)],
     delete_partial: bool = Query(default=False),
+    remove: bool = Query(default=False),
 ) -> dict[str, Any]:
     try:
-        job = download_manager.cancel_job(db, job_id, delete_partial=delete_partial)
+        job = download_manager.cancel_job(
+            db,
+            job_id,
+            delete_partial=delete_partial,
+            remove=remove,
+        )
     except DownloadError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
-    return {"job": job}
+    return {"job": job, "removed": remove}
 
 
 @router.post("/import-presets")
@@ -241,16 +250,23 @@ def update_model_profile(
 
 @router.post("/import")
 def import_models(
-    payload: ImportModelsRequest,
     config: Annotated[ChassisConfig, Depends(get_config)],
     db: Annotated[Session, Depends(get_db)],
+    payload: ImportModelsRequest | None = None,
 ) -> dict[str, Any]:
-    target = Path(payload.path)
+    raw_path = (payload.path or "").strip() if payload else ""
+    recursive = payload.recursive if payload else True
+    if raw_path:
+        expanded = Path(raw_path).expanduser()
+        target = expanded if expanded.is_absolute() else config.resolve_path(raw_path)
+    else:
+        target = config.models_dir
+        target.mkdir(parents=True, exist_ok=True)
     try:
         imported = import_local_models(
             db,
             target_path=target,
-            recursive=payload.recursive,
+            recursive=recursive,
         )
     except ModelImportError as exc:
         status_code = (
@@ -261,7 +277,7 @@ def import_models(
         raise HTTPException(status_code=status_code, detail=exc.message) from exc
 
     preset_summary: dict[str, Any] | None = None
-    expanded_target = target.expanduser().resolve()
+    expanded_target = target.resolve()
     candidate_ini = expanded_target / "models.ini" if expanded_target.is_dir() else None
     try:
         if candidate_ini is not None and candidate_ini.is_file():
@@ -281,12 +297,27 @@ def import_models(
 
 
 @router.delete("/{model_id}")
-def remove_model(model_id: str, db: Annotated[Session, Depends(get_db)]) -> dict[str, Any]:
+def remove_model(
+    model_id: str,
+    config: Annotated[ChassisConfig, Depends(get_config)],
+    db: Annotated[Session, Depends(get_db)],
+    delete_file: bool = Query(default=False),
+) -> dict[str, Any]:
     try:
-        deleted = delete_model(db, model_id)
+        deleted = delete_model(
+            db,
+            model_id,
+            delete_file=delete_file,
+            allowed_dir=config.models_dir,
+        )
     except ModelImportError as exc:
+        status_code = (
+            status.HTTP_400_BAD_REQUEST
+            if exc.code in ("outside_models_dir", "delete_file_failed")
+            else status.HTTP_409_CONFLICT
+        )
         raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
+            status_code=status_code,
             detail=exc.message,
         ) from exc
     if not deleted:
@@ -294,4 +325,4 @@ def remove_model(model_id: str, db: Annotated[Session, Depends(get_db)]) -> dict
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Model '{model_id}' not found.",
         )
-    return {"deleted": True, "id": model_id}
+    return {"deleted": True, "id": model_id, "file_deleted": delete_file}

@@ -28,6 +28,35 @@ interface ModelsPageProps {
 }
 
 const ACTIVE_JOB_STATUSES = new Set(["queued", "downloading"]);
+const DOWNLOAD_TOAST_DURATION_MS = 10_000;
+
+interface DownloadToastItem {
+  id: string;
+  label: string;
+}
+
+function isWindowActive(): boolean {
+  if (typeof document === "undefined") {
+    return true;
+  }
+  const visible = document.visibilityState !== "hidden";
+  const focused = typeof document.hasFocus === "function" ? document.hasFocus() : true;
+  return visible && focused;
+}
+
+function normalizePathForCompare(raw: string): string {
+  const replaced = raw.replace(/\\/g, "/").replace(/\/+$/, "");
+  return /^[a-z]:\//i.test(replaced) ? replaced.toLowerCase() : replaced;
+}
+
+function isInsideDirectory(filePath: string | null, dirPath: string): boolean {
+  if (!filePath || !dirPath) {
+    return false;
+  }
+  const fileNorm = normalizePathForCompare(filePath);
+  const dirNorm = normalizePathForCompare(dirPath);
+  return fileNorm.startsWith(`${dirNorm}/`);
+}
 
 export function ModelsPage({
   models,
@@ -43,6 +72,7 @@ export function ModelsPage({
   const [recursive, setRecursive] = useState(true);
   const [busy, setBusy] = useState(false);
   const [removingId, setRemovingId] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
@@ -60,7 +90,10 @@ export function ModelsPage({
 
   const [downloads, setDownloads] = useState<DownloadJobItem[]>([]);
   const [jobActionId, setJobActionId] = useState<string | null>(null);
+  const [downloadToasts, setDownloadToasts] = useState<DownloadToastItem[]>([]);
+  const [windowActive, setWindowActive] = useState<boolean>(() => isWindowActive());
   const prevActiveIdsRef = useRef<Set<string>>(new Set());
+  const toastRemainingRef = useRef<Map<string, number>>(new Map());
 
   useEffect(() => {
     if (!pathEdited && defaultModelsDir) {
@@ -74,6 +107,86 @@ export function ModelsPage({
     }
   }, [defaultPresetsFile, presetsEdited]);
 
+  useEffect(() => {
+    const syncWindowState = () => {
+      setWindowActive(isWindowActive());
+    };
+    window.addEventListener("focus", syncWindowState);
+    window.addEventListener("blur", syncWindowState);
+    document.addEventListener("visibilitychange", syncWindowState);
+    return () => {
+      window.removeEventListener("focus", syncWindowState);
+      window.removeEventListener("blur", syncWindowState);
+      document.removeEventListener("visibilitychange", syncWindowState);
+    };
+  }, []);
+
+  const toastIdsKey = downloadToasts.map((t) => t.id).join(",");
+
+  useEffect(() => {
+    if (!windowActive || downloadToasts.length === 0) {
+      return;
+    }
+
+    let minRemaining = DOWNLOAD_TOAST_DURATION_MS;
+    for (const toast of downloadToasts) {
+      const rem = toastRemainingRef.current.get(toast.id) ?? DOWNLOAD_TOAST_DURATION_MS;
+      if (rem < minRemaining) {
+        minRemaining = rem;
+      }
+    }
+
+    if (minRemaining <= 0) {
+      setDownloadToasts((prev) =>
+        prev.filter((t) => (toastRemainingRef.current.get(t.id) ?? 0) > 0),
+      );
+      return;
+    }
+
+    const startedAt = Date.now();
+    const timer = window.setTimeout(() => {
+      const elapsed = Math.max(0, Date.now() - startedAt);
+      const expiredIds = new Set<string>();
+      for (const toast of downloadToasts) {
+        const current = toastRemainingRef.current.get(toast.id) ?? DOWNLOAD_TOAST_DURATION_MS;
+        const nextRemaining = current - elapsed;
+        if (nextRemaining <= 15) {
+          toastRemainingRef.current.delete(toast.id);
+          expiredIds.add(toast.id);
+        } else {
+          toastRemainingRef.current.set(toast.id, nextRemaining);
+        }
+      }
+      if (expiredIds.size > 0) {
+        setDownloadToasts((prev) => prev.filter((t) => !expiredIds.has(t.id)));
+      }
+    }, minRemaining);
+
+    return () => {
+      window.clearTimeout(timer);
+      const elapsed = Math.max(0, Date.now() - startedAt);
+      for (const toast of downloadToasts) {
+        const current = toastRemainingRef.current.get(toast.id);
+        if (current !== undefined) {
+          toastRemainingRef.current.set(toast.id, Math.max(0, current - elapsed));
+        }
+      }
+    };
+  }, [windowActive, toastIdsKey]);
+
+  function pushDownloadToast(job: DownloadJobItem) {
+    const label = job.filename ?? job.model_name;
+    toastRemainingRef.current.set(job.id, DOWNLOAD_TOAST_DURATION_MS);
+    setDownloadToasts((prev) =>
+      prev.some((item) => item.id === job.id) ? prev : [...prev, { id: job.id, label }],
+    );
+  }
+
+  function dismissDownloadToast(toastId: string) {
+    toastRemainingRef.current.delete(toastId);
+    setDownloadToasts((prev) => prev.filter((item) => item.id !== toastId));
+  }
+
   const loadDownloads = useCallback(async () => {
     try {
       const res = await fetchDownloads();
@@ -83,11 +196,14 @@ export function ModelsPage({
       const nextActive = new Set(
         nextJobs.filter((j) => ACTIVE_JOB_STATUSES.has(j.status)).map((j) => j.id),
       );
-      const justFinished = nextJobs.some(
+      const finishedJobs = nextJobs.filter(
         (j) => prevActiveIdsRef.current.has(j.id) && j.status === "completed",
       );
       prevActiveIdsRef.current = nextActive;
-      if (justFinished) {
+      if (finishedJobs.length > 0) {
+        for (const finished of finishedJobs) {
+          pushDownloadToast(finished);
+        }
         onRefresh();
       }
     } catch {
@@ -115,14 +231,11 @@ export function ModelsPage({
     event.preventDefault();
     setStatusMessage(null);
     setErrorMessage(null);
-    if (!importPath.trim()) {
-      setErrorMessage("Enter a GGUF file or directory path.");
-      return;
-    }
 
+    const targetPath = importPath.trim() || defaultModelsDir || undefined;
     setBusy(true);
     try {
-      const res = await importModels(importPath.trim(), recursive);
+      const res = await importModels(targetPath, recursive);
       const presetNote = res.presets
         ? ` and matched ${res.presets.models_matched} models from models.ini (${res.presets.presets_imported} presets)`
         : "";
@@ -153,14 +266,22 @@ export function ModelsPage({
     }
   }
 
-  async function handleRemove(modelId: string) {
+  async function handleRemove(modelId: string, deleteFile = false) {
     setStatusMessage(null);
     setErrorMessage(null);
     setRemovingId(modelId);
     try {
-      await deleteModel(modelId);
-      setStatusMessage("Model removed from registry (file on disk kept intact).");
+      await deleteModel(modelId, deleteFile);
+      setConfirmDeleteId((cur) => (cur === modelId ? null : cur));
+      setStatusMessage(
+        deleteFile
+          ? "Model and file deleted from disk."
+          : "Model removed from registry (file on disk kept intact).",
+      );
       onRefresh();
+      if (deleteFile) {
+        await loadDownloads();
+      }
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : "Failed to remove model.");
     } finally {
@@ -264,16 +385,23 @@ export function ModelsPage({
     }
   }
 
-  async function handleCancel(jobId: string, deletePartial = false) {
+  async function handleCancel(jobId: string, deletePartial = false, remove = false) {
     setHfMessage(null);
     setHfError(null);
     setJobActionId(jobId);
     try {
-      await cancelModelDownload(jobId, deletePartial);
+      await cancelModelDownload(jobId, deletePartial, remove);
       setHfMessage(
-        deletePartial ? "Download cancelled and partial file removed." : "Download paused.",
+        remove
+          ? "Removed download entry."
+          : deletePartial
+            ? "Download cancelled and partial file removed."
+            : "Download paused.",
       );
       await loadDownloads();
+      if (remove) {
+        onRefresh();
+      }
     } catch (err) {
       setHfError(err instanceof Error ? err.message : "Failed to cancel download.");
     } finally {
@@ -281,8 +409,37 @@ export function ModelsPage({
     }
   }
 
+  const visibleDownloads = downloads.filter((job) => job.status !== "completed");
+
   return (
     <div className="space-y-6">
+      {downloadToasts.length > 0 ? (
+        <div
+          aria-live="polite"
+          className="pointer-events-none fixed top-4 left-4 right-4 sm:left-auto sm:w-96 z-50 flex flex-col gap-2"
+        >
+          {downloadToasts.map((toast) => (
+            <div
+              key={toast.id}
+              role="status"
+              className="pointer-events-auto flex items-start justify-between gap-3 rounded border border-[#b9dfd6] bg-[#eef7f5] px-4 py-3 text-sm text-[#0f766e] shadow-md"
+            >
+              <div className="min-w-0">
+                <p className="font-medium">Download complete</p>
+                <p className="mt-0.5 font-mono text-xs break-all text-[#2d4a44]">{toast.label}</p>
+              </div>
+              <button
+                type="button"
+                aria-label={`Dismiss download toast ${toast.label}`}
+                onClick={() => dismissDownloadToast(toast.id)}
+                className="rounded border border-[#b9dfd6] bg-white px-2 py-1 text-xs font-medium text-[#0f766e] hover:bg-[#dfeeea] shrink-0 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#0f766e]"
+              >
+                Dismiss
+              </button>
+            </div>
+          ))}
+        </div>
+      ) : null}
       <header className="border-b border-[#e2dfd7] pb-4">
         <h1 className="text-xl font-semibold tracking-tight text-[#16181d]">Models</h1>
         <p className="mt-1 text-sm text-[#5a606b]">
@@ -292,39 +449,46 @@ export function ModelsPage({
       </header>
 
       <div className="rounded border border-[#e2dfd7] bg-white p-5 space-y-4">
-        <form onSubmit={handleImport} className="flex flex-col md:flex-row gap-3 md:items-end">
-          <div className="flex-1">
-            <label htmlFor="gguf-import-path" className="block text-sm font-medium text-[#2d323b]">
-              Local GGUF File or Folder
+        <form onSubmit={handleImport} className="space-y-1.5">
+          <div className="flex flex-col md:flex-row gap-3 md:items-end">
+            <div className="flex-1 min-w-0">
+              <label htmlFor="gguf-import-path" className="block text-sm font-medium text-[#2d323b]">
+                Local GGUF File or Folder
+              </label>
+              <input
+                id="gguf-import-path"
+                type="text"
+                value={importPath}
+                onChange={(e) => {
+                  setPathEdited(true);
+                  setImportPath(e.target.value);
+                }}
+                placeholder={defaultModelsDir || "models"}
+                className="mt-1 w-full rounded border border-[#d6d2c9] bg-white px-3 py-2 font-mono text-sm text-[#16181d] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#0f766e]"
+              />
+            </div>
+            <label className="inline-flex items-center gap-2 text-sm text-[#424852] pb-2">
+              <input
+                type="checkbox"
+                checked={recursive}
+                onChange={(e) => setRecursive(e.target.checked)}
+                className="h-4 w-4 accent-[#0f766e]"
+              />
+              Scan subfolders
             </label>
-            <input
-              id="gguf-import-path"
-              type="text"
-              value={importPath}
-              onChange={(e) => {
-                setPathEdited(true);
-                setImportPath(e.target.value);
-              }}
-              placeholder="./models or C:\Models"
-              className="mt-1 w-full rounded border border-[#d6d2c9] bg-white px-3 py-2 font-mono text-sm text-[#16181d] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#0f766e]"
-            />
+            <button
+              type="submit"
+              disabled={busy}
+              className="rounded bg-[#0f766e] px-4 py-2 text-sm font-medium text-white hover:bg-[#0d625b] disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0f766e]"
+            >
+              {busy ? "Scanning..." : "Import GGUF"}
+            </button>
           </div>
-          <label className="inline-flex items-center gap-2 text-sm text-[#424852] pb-2">
-            <input
-              type="checkbox"
-              checked={recursive}
-              onChange={(e) => setRecursive(e.target.checked)}
-              className="h-4 w-4 accent-[#0f766e]"
-            />
-            Scan subfolders
-          </label>
-          <button
-            type="submit"
-            disabled={busy}
-            className="rounded bg-[#0f766e] px-4 py-2 text-sm font-medium text-white hover:bg-[#0d625b] disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0f766e]"
-          >
-            {busy ? "Scanning..." : "Import GGUF"}
-          </button>
+          <p className="text-xs text-[#5a606b]">
+            Defaults to{" "}
+            <span className="font-mono break-all">{defaultModelsDir || "models"}</span> if left
+            blank.
+          </p>
         </form>
 
         <form
@@ -447,7 +611,7 @@ export function ModelsPage({
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-mono text-sm font-medium text-[#16181d]">
+                        <span className="font-mono text-sm font-medium text-[#16181d] break-all">
                           {repo.id}
                         </span>
                         {repo.license ? (
@@ -580,15 +744,15 @@ export function ModelsPage({
         ) : null}
       </section>
 
-      {downloads.length > 0 ? (
+      {visibleDownloads.length > 0 ? (
         <section className="rounded border border-[#e2dfd7] bg-white overflow-hidden">
           <div className="px-5 py-3 border-b border-[#e2dfd7] flex items-center justify-between">
             <h2 className="text-sm font-semibold text-[#16181d]">
-              Downloads ({downloads.length})
+              Downloads ({visibleDownloads.length})
             </h2>
           </div>
           <div className="divide-y divide-[#efede7]">
-            {downloads.map((job) => {
+            {visibleDownloads.map((job) => {
               const isActive = ACTIVE_JOB_STATUSES.has(job.status);
               const pct = job.progress_percent ?? 0;
               return (
@@ -610,7 +774,7 @@ export function ModelsPage({
                         {job.status}
                       </span>
                     </div>
-                    <div className="flex items-center gap-2 shrink-0">
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
                       {isActive ? (
                         <button
                           type="button"
@@ -634,12 +798,23 @@ export function ModelsPage({
                           <button
                             type="button"
                             disabled={jobActionId === job.id}
-                            onClick={() => void handleCancel(job.id, true)}
+                            onClick={() => void handleCancel(job.id, true, false)}
                             className="rounded border border-[#d6d2c9] bg-white px-2.5 py-1 text-xs font-medium text-[#9f2d20] hover:bg-[#fdf2f0] disabled:opacity-50"
                           >
                             Discard partial
                           </button>
                         </>
+                      ) : null}
+                      {!isActive ? (
+                        <button
+                          type="button"
+                          disabled={jobActionId === job.id}
+                          aria-label={`Remove ${job.filename ?? job.model_name} from downloads`}
+                          onClick={() => void handleCancel(job.id, job.resumable, true)}
+                          className="rounded border border-[#d6d2c9] bg-white px-2.5 py-1 text-xs font-medium text-[#5a606b] hover:bg-[#f2f0ea] disabled:opacity-50"
+                        >
+                          Clear
+                        </button>
                       ) : null}
                     </div>
                   </div>
@@ -655,7 +830,7 @@ export function ModelsPage({
                       {job.total_bytes !== null ? ` / ${formatBytes(job.total_bytes)}` : ""}
                       {job.progress_percent !== null ? ` (${job.progress_percent}%)` : ""}
                     </span>
-                    {job.repository ? <span>{job.repository}</span> : null}
+                    {job.repository ? <span className="break-all">{job.repository}</span> : null}
                   </div>
                   {job.error ? (
                     <p className="text-xs text-[#9f2d20]" role="alert">
@@ -730,7 +905,7 @@ export function ModelsPage({
                     </p>
                   </div>
 
-                  <div className="flex items-center gap-2 shrink-0">
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
                     {(model.provider === "local_filesystem" ||
                       model.provider === "huggingface") &&
                     model.format === "GGUF" ? (
@@ -743,15 +918,50 @@ export function ModelsPage({
                         Load in llama.cpp
                       </button>
                     ) : null}
-                    <button
-                      type="button"
-                      disabled={removingId === model.id}
-                      aria-label={`Unregister ${model.name}`}
-                      onClick={() => void handleRemove(model.id)}
-                      className="rounded border border-[#d6d2c9] bg-white px-3 py-1.5 text-xs font-medium text-[#5a606b] hover:bg-[#f2f0ea] disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#0f766e]"
-                    >
-                      {removingId === model.id ? "Removing..." : "Unregister"}
-                    </button>
+                    {confirmDeleteId === model.id ? (
+                      <>
+                        <button
+                          type="button"
+                          disabled={removingId === model.id}
+                          aria-label={`Confirm delete file ${model.name}`}
+                          onClick={() => void handleRemove(model.id, true)}
+                          className="rounded border border-[#9f2d20] bg-[#9f2d20] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#822419] disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#9f2d20]"
+                        >
+                          {removingId === model.id ? "Deleting..." : "Confirm delete"}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={removingId === model.id}
+                          onClick={() => setConfirmDeleteId(null)}
+                          className="rounded border border-[#d6d2c9] bg-white px-3 py-1.5 text-xs font-medium text-[#5a606b] hover:bg-[#f2f0ea] disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#0f766e]"
+                        >
+                          Cancel
+                        </button>
+                      </>
+                    ) : model.file_exists &&
+                      model.local_path &&
+                      (model.provider === "huggingface" ||
+                        isInsideDirectory(model.local_path, defaultModelsDir)) ? (
+                      <button
+                        type="button"
+                        disabled={removingId === model.id}
+                        aria-label={`Delete file ${model.name}`}
+                        onClick={() => setConfirmDeleteId(model.id)}
+                        className="rounded border border-[#e7c6c2] bg-[#fdf2f0] px-3 py-1.5 text-xs font-medium text-[#9f2d20] hover:bg-[#fae4e0] disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#9f2d20]"
+                      >
+                        Delete file
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={removingId === model.id}
+                        aria-label={`Remove ${model.name}`}
+                        onClick={() => void handleRemove(model.id, false)}
+                        className="rounded border border-[#d6d2c9] bg-white px-3 py-1.5 text-xs font-medium text-[#5a606b] hover:bg-[#f2f0ea] disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#0f766e]"
+                      >
+                        {removingId === model.id ? "Removing..." : "Remove"}
+                      </button>
+                    )}
                   </div>
                 </div>
               );

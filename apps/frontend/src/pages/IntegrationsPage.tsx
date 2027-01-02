@@ -1,41 +1,28 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useState } from "react";
 import { InfoTip } from "../components/InfoTip";
-import {
-  activateAlias,
-  configureOpenCode,
-  createAlias,
-  deleteAlias,
-  fetchApiKeyInfo,
-  rotateApiKey,
-  updateAlias,
-} from "../services/api";
-import type { AliasItem, ApiKeyInfo, ModelItem, RuntimeItem } from "../types/system";
+import { configureOpenCode, fetchApiKeyInfo, rotateApiKey } from "../services/api";
+import type { ApiKeyInfo, ModelItem, RuntimeItem } from "../types/system";
 
 interface IntegrationsPageProps {
-  aliases: AliasItem[];
   models: ModelItem[];
   runtimes?: RuntimeItem[];
   defaultContextLength?: number;
   apiKeyInfo: ApiKeyInfo | null;
-  onRefresh: () => void;
   onApiKeyUpdated: (next: ApiKeyInfo) => void;
 }
 
 type ClientGuide = "opencode" | "curl";
 
+const GATEWAY_MODEL = "chassis-default";
+
 export function IntegrationsPage({
-  aliases,
   models,
   runtimes = [],
   defaultContextLength = 8192,
   apiKeyInfo,
-  onRefresh,
   onApiKeyUpdated,
 }: IntegrationsPageProps) {
-  const [aliasName, setAliasName] = useState("chassis-default");
-  const [selectedModelId, setSelectedModelId] = useState(models[0]?.id ?? "");
   const [busy, setBusy] = useState(false);
-  const [activatingId, setActivatingId] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [revealedKey, setRevealedKey] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -46,160 +33,46 @@ export function IntegrationsPage({
   const [ocSetDefault, setOcSetDefault] = useState(true);
   const [ocBusy, setOcBusy] = useState(false);
 
-  useEffect(() => {
-    if (models.length === 0) {
-      if (selectedModelId) {
-        setSelectedModelId("");
-      }
-      return;
-    }
-    if (!models.some((m) => m.id === selectedModelId)) {
-      setSelectedModelId(models[0].id);
-    }
-  }, [models, selectedModelId]);
-
   const gatewayUrl = apiKeyInfo?.gateway_url ?? "http://127.0.0.1:4000/v1";
   const displayKey = revealedKey ?? "<YOUR_LOCAL_API_KEY>";
-  const primaryAliasItem =
-    aliases.find((item) => item.enabled && item.ready) ??
-    aliases.find((item) => item.enabled) ??
-    aliases[0] ??
+
+  const activeInstances = runtimes
+    .map((rt) => ({ runtime: rt, instance: rt.active_instance }))
+    .filter(
+      (
+        entry,
+      ): entry is {
+        runtime: RuntimeItem;
+        instance: NonNullable<RuntimeItem["active_instance"]>;
+      } => Boolean(entry.instance),
+    );
+  const readyEntry =
+    activeInstances.find((entry) => entry.instance.status === "ready") ??
+    activeInstances[0] ??
     null;
-  const primaryAlias = primaryAliasItem?.alias ?? "chassis-default";
-  const primaryModel = primaryAliasItem
-    ? models.find((m) => m.id === primaryAliasItem.model_id) ?? null
+  const activeInstance = readyEntry?.instance ?? null;
+  const activeModel = activeInstance
+    ? models.find((m) => m.id === activeInstance.model_id) ?? null
     : null;
-  const primaryActiveCtx = (() => {
-    if (!primaryAliasItem) {
-      return null;
-    }
-    for (const rt of runtimes) {
-      const active = rt.active_instance;
-      if (
-        active &&
-        (active.id === primaryAliasItem.runtime_instance_id ||
-          active.model_id === primaryAliasItem.model_id)
-      ) {
-        const raw = active.config?.ctx_size;
-        if (typeof raw === "number" && Number.isFinite(raw) && raw >= 256) {
-          return raw;
-        }
-      }
-    }
-    return null;
+  const activeModelLabel = activeInstance
+    ? String(
+        activeInstance.config?.remote_model_name ??
+          activeInstance.model_name ??
+          activeModel?.name ??
+          activeInstance.model_id,
+      )
+    : null;
+
+  const activeCtx = (() => {
+    const raw = activeInstance?.config?.ctx_size;
+    return typeof raw === "number" && Number.isFinite(raw) && raw >= 256 ? raw : null;
   })();
   const contextLimit =
-    primaryActiveCtx ??
-    primaryModel?.profile?.ctx_size ??
-    primaryModel?.context_length ??
+    activeCtx ??
+    activeModel?.profile?.ctx_size ??
+    activeModel?.context_length ??
     defaultContextLength;
   const outputLimit = Math.min(4096, Math.max(1024, Math.floor(contextLimit / 4)));
-
-  async function handleCreateAlias(event: FormEvent) {
-    event.preventDefault();
-    const targetModel = selectedModelId || models[0]?.id || "";
-    if (!aliasName.trim() || !targetModel) {
-      setError("Enter an alias name and select a registered model.");
-      return;
-    }
-    setError(null);
-    setNotice(null);
-    setBusy(true);
-    try {
-      await createAlias({ alias: aliasName.trim(), model_id: targetModel });
-      setNotice(`Alias '${aliasName.trim()}' created.`);
-      onRefresh();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to create alias.");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function handleActivate(aliasId: string) {
-    setError(null);
-    setNotice(null);
-    setBusy(true);
-    setActivatingId(aliasId);
-    try {
-      const res = await activateAlias(aliasId);
-      setNotice(`Alias '${res.alias.alias}' is ready on ${res.alias.endpoint ?? "backend"}.`);
-      onRefresh();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to activate alias.");
-    } finally {
-      setBusy(false);
-      setActivatingId(null);
-    }
-  }
-
-  async function handleDelete(aliasId: string) {
-    setError(null);
-    setNotice(null);
-    setBusy(true);
-    try {
-      await deleteAlias(aliasId);
-      onRefresh();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to delete alias.");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  const readyInstances = runtimes
-    .map((rt) => rt.active_instance)
-    .filter((inst): inst is NonNullable<typeof inst> => Boolean(inst && inst.status === "ready"));
-  const primaryReadyInstance = readyInstances[0] ?? null;
-
-  async function handleModelChange(aliasId: string, modelId: string) {
-    setError(null);
-    setNotice(null);
-    try {
-      await updateAlias(aliasId, { model_id: modelId });
-      const chosen = models.find((m) => m.id === modelId);
-      setNotice(`Updated alias target to '${chosen?.name ?? modelId}'. Click Activate if needed.`);
-      onRefresh();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to change alias model.");
-    }
-  }
-
-  async function handleUseActiveModel(aliasId: string, aliasLabel: string) {
-    if (!primaryReadyInstance) {
-      return;
-    }
-    setError(null);
-    setNotice(null);
-    try {
-      await updateAlias(aliasId, {
-        model_id: primaryReadyInstance.model_id,
-        runtime_instance_id: primaryReadyInstance.id,
-      });
-      setNotice(
-        `Alias '${aliasLabel}' now points to running model '${primaryReadyInstance.model_name ?? primaryReadyInstance.model_id}'.`,
-      );
-      onRefresh();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to bind alias to active model.");
-    }
-  }
-
-  async function handleFallbackChange(aliasId: string, fallbackAlias: string) {
-    setError(null);
-    setNotice(null);
-    try {
-      await updateAlias(aliasId, { fallback_alias: fallbackAlias || null });
-      setNotice(
-        fallbackAlias
-          ? `Updated pre-stream fallback to '${fallbackAlias}'.`
-          : "Cleared fallback alias.",
-      );
-      onRefresh();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to update fallback alias.");
-    }
-  }
 
   async function handleRevealKey() {
     setError(null);
@@ -243,7 +116,7 @@ export function IntegrationsPage({
       const res = await configureOpenCode({
         scope: ocScope,
         project_dir: ocScope === "project" ? ocProjectDir.trim() : undefined,
-        alias: primaryAlias,
+        alias: GATEWAY_MODEL,
         context_limit: contextLimit,
         output_limit: outputLimit,
         set_default_model: ocSetDefault,
@@ -283,8 +156,8 @@ export function IntegrationsPage({
                   apiKey: displayKey,
                 },
                 models: {
-                  [primaryAlias]: {
-                    name: primaryAlias,
+                  [GATEWAY_MODEL]: {
+                    name: GATEWAY_MODEL,
                     limit: {
                       context: contextLimit,
                       output: outputLimit,
@@ -293,13 +166,13 @@ export function IntegrationsPage({
                 },
               },
             },
-            model: `chassis/${primaryAlias}`,
+            model: `chassis/${GATEWAY_MODEL}`,
           },
           null,
           2,
         );
       case "curl":
-        return `curl -sS ${gatewayUrl}/chat/completions -H "Content-Type: application/json" -H "Authorization: Bearer ${displayKey}" -d '{"model":"${primaryAlias}","messages":[{"role":"user","content":"Write a Python add(a, b) function."}],"stream":true}'`;
+        return `curl -sS ${gatewayUrl}/chat/completions -H "Content-Type: application/json" -H "Authorization: Bearer ${displayKey}" -d '{"model":"${GATEWAY_MODEL}","messages":[{"role":"user","content":"Write a Python add(a, b) function."}],"stream":true}'`;
     }
   }
 
@@ -309,39 +182,46 @@ export function IntegrationsPage({
     <div className="space-y-6">
       <header className="border-b border-[#e2dfd7] pb-4">
         <h1 className="text-xl font-semibold tracking-tight text-[#16181d]">
-          API & Integrations
+          API &amp; Integrations
         </h1>
         <p className="mt-1 text-sm text-[#5a606b]">
-          Connect coding agents to one stable local endpoint and switch underlying models via
-          aliases.
+          Connect coding agents to one stable local endpoint using{" "}
+          <span className="font-mono text-[#16181d]">{GATEWAY_MODEL}</span>. Any model you start on
+          Runtimes automatically serves requests sent to it.
         </p>
       </header>
 
       {error ? (
-        <div role="alert" className="rounded border border-[#e7c6c2] bg-[#fdf2f0] px-4 py-3 text-sm text-[#8a2318]">
+        <div
+          role="alert"
+          className="rounded border border-[#e7c6c2] bg-[#fdf2f0] px-4 py-3 text-sm text-[#8a2318]"
+        >
           {error}
         </div>
       ) : null}
       {notice ? (
-        <div role="status" className="rounded border border-[#b9dfd6] bg-[#eef7f5] px-4 py-2.5 text-sm text-[#0f766e]">
+        <div
+          role="status"
+          className="rounded border border-[#b9dfd6] bg-[#eef7f5] px-4 py-2.5 text-sm text-[#0f766e]"
+        >
           {notice}
         </div>
       ) : null}
 
       <section className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <article className="rounded-lg border border-[#e2dfd7] bg-white p-5 space-y-4">
-          <h2 className="text-sm font-semibold text-[#16181d]">Gateway Endpoint & Local Key</h2>
+          <h2 className="text-sm font-semibold text-[#16181d]">Gateway Endpoint &amp; Local Key</h2>
 
           <div className="space-y-1">
             <p className="text-xs text-[#5a606b]">OpenAI-Compatible Base URL</p>
-            <div className="flex items-center gap-2">
-              <code className="flex-1 rounded border border-[#e2dfd7] bg-[#f7f6f2] px-3 py-2 font-mono text-xs text-[#16181d]">
+            <div className="flex flex-wrap sm:flex-nowrap items-center gap-2">
+              <code className="min-w-0 flex-1 rounded border border-[#e2dfd7] bg-[#f7f6f2] px-3 py-2 font-mono text-xs text-[#16181d] break-all">
                 {gatewayUrl}
               </code>
               <button
                 type="button"
                 onClick={() => void copyText(gatewayUrl, "Base URL", "url")}
-                className="rounded border border-[#d6d2c9] bg-white px-3 py-2 text-xs font-medium text-[#16181d] hover:bg-[#f2f0ea] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#0f766e]"
+                className="rounded border border-[#d6d2c9] bg-white px-3 py-2 min-h-10 sm:min-h-0 text-xs font-medium text-[#16181d] hover:bg-[#f2f0ea] shrink-0 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#0f766e]"
               >
                 {copiedKey === "url" ? "Copied!" : "Copy"}
               </button>
@@ -353,7 +233,7 @@ export function IntegrationsPage({
               Local API Key ({apiKeyInfo?.api_key_required ? "Required" : "Optional"})
             </p>
             <div className="flex flex-wrap items-center gap-2">
-              <code className="flex-1 min-w-[180px] rounded border border-[#e2dfd7] bg-[#f7f6f2] px-3 py-2 font-mono text-xs text-[#16181d] break-all">
+              <code className="min-w-0 flex-1 basis-44 rounded border border-[#e2dfd7] bg-[#f7f6f2] px-3 py-2 font-mono text-xs text-[#16181d] break-all">
                 {revealedKey ?? (apiKeyInfo?.prefix || "Not generated yet")}
               </code>
               {revealedKey ? (
@@ -386,181 +266,47 @@ export function IntegrationsPage({
           </div>
         </article>
 
-        <form
-          onSubmit={handleCreateAlias}
-          className="rounded border border-[#e2dfd7] bg-white p-5 space-y-4"
-        >
-          <div className="flex items-center gap-1.5">
-            <h2 className="text-sm font-semibold text-[#16181d]">Create Model Alias</h2>
-            <InfoTip
-              label="Model Aliases"
-              text="Stable model names (like chassis-default) used in OpenCode. Swap or fall back between local and cloud models here without editing agent config."
-            />
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label htmlFor="alias-name" className="block text-xs font-medium text-[#2d323b]">
-                Alias Name
-              </label>
-              <input
-                id="alias-name"
-                type="text"
-                value={aliasName}
-                onChange={(e) => setAliasName(e.target.value)}
-                placeholder="chassis-default"
-                className="mt-1 w-full rounded border border-[#d6d2c9] bg-white px-3 py-2 font-mono text-sm text-[#16181d]"
+        <article className="rounded-lg border border-[#e2dfd7] bg-white p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5">
+              <h2 className="text-sm font-semibold text-[#16181d]">Gateway Model Target</h2>
+              <InfoTip
+                label="Gateway Model Target"
+                text="OpenCode and curl always call chassis-default. Start or switch models on Runtimes without editing your client configuration."
               />
             </div>
-            <div>
-              <label htmlFor="alias-model" className="block text-xs font-medium text-[#2d323b]">
-                Target Model
-              </label>
-              <select
-                id="alias-model"
-                value={selectedModelId || models[0]?.id || ""}
-                onChange={(e) => setSelectedModelId(e.target.value)}
-                className="mt-1 w-full rounded border border-[#d6d2c9] bg-white px-3 py-2 text-sm text-[#16181d]"
-              >
-                {models.length === 0 ? (
-                  <option value="">Import a model first</option>
-                ) : null}
-                {models.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.name}
-                  </option>
-                ))}
-              </select>
-            </div>
+            <span
+              className={`rounded border px-2 py-0.5 font-mono text-xs ${
+                activeInstance?.status === "ready"
+                  ? "border-[#b9dfd6] bg-[#eef7f5] text-[#0f766e]"
+                  : "border-[#d6d2c9] bg-[#f7f6f2] text-[#5a606b]"
+              }`}
+            >
+              {activeInstance ? activeInstance.status : "unloaded"}
+            </span>
           </div>
-          <button
-            type="submit"
-            disabled={busy || models.length === 0}
-            className="rounded bg-[#0f766e] px-4 py-2 text-sm font-medium text-white hover:bg-[#0d625b] disabled:opacity-50"
-          >
-            Add alias
-          </button>
-        </form>
-      </section>
 
-      <section className="rounded border border-[#e2dfd7] bg-white overflow-hidden">
-        <div className="px-5 py-3 border-b border-[#e2dfd7] flex items-center gap-1.5">
-          <h2 className="text-sm font-semibold text-[#16181d]">
-            Model Aliases ({aliases.length})
-          </h2>
-          <InfoTip
-            label="Alias Routing & Fallback"
-            text="Gateway requests for an alias route to its active model, auto-start eligible local models on demand, or fall back once before streaming if configured."
-          />
-        </div>
-        {aliases.length === 0 ? (
-          <p className="p-5 text-sm text-[#5a606b]">
-            No aliases configured yet. Create an alias such as chassis-default above so your coding
-            agent stays decoupled from specific model filenames.
-          </p>
-        ) : (
-          <div className="divide-y divide-[#efede7]">
-            {aliases.map((item) => (
-              <div
-                key={item.id}
-                className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-              >
-                <div className="space-y-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-mono text-sm font-semibold text-[#16181d]">
-                      {item.alias}
-                    </span>
-                    <span className="text-xs text-[#5a606b]">-&gt;</span>
-                    <select
-                      aria-label={`Target model for ${item.alias}`}
-                      value={item.model_id}
-                      onChange={(e) => void handleModelChange(item.id, e.target.value)}
-                      className="rounded border border-[#d6d2c9] bg-white px-2 py-1 text-xs text-[#16181d] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#0f766e]"
-                    >
-                      {!models.some((m) => m.id === item.model_id) ? (
-                        <option value={item.model_id}>{item.model_name ?? item.model_id}</option>
-                      ) : null}
-                      {models.map((m) => (
-                        <option key={m.id} value={m.id}>
-                          {m.name}
-                        </option>
-                      ))}
-                    </select>
-                    <span
-                      className={`rounded border px-2 py-0.5 font-mono text-xs ${
-                        item.ready
-                          ? "border-[#b9dfd6] bg-[#eef7f5] text-[#0f766e]"
-                          : "border-[#d6d2c9] bg-[#f7f6f2] text-[#5a606b]"
-                      }`}
-                    >
-                      {item.ready ? "ready" : item.runtime_status}
-                    </span>
-                    {item.fallback_alias ? (
-                      <span className="font-mono text-xs text-[#5a606b]">
-                        · fallback: {item.fallback_alias}
-                      </span>
-                    ) : null}
-                  </div>
-                </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  {!item.ready &&
-                  primaryReadyInstance &&
-                  primaryReadyInstance.model_id !== item.model_id ? (
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => void handleUseActiveModel(item.id, item.alias)}
-                      className="rounded border border-[#d6d2c9] bg-[#f7f6f2] px-2.5 py-1.5 text-xs font-medium text-[#16181d] hover:bg-[#efede7] disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#0f766e]"
-                    >
-                      Use active ({primaryReadyInstance.model_name ?? "running"})
-                    </button>
-                  ) : null}
-                  {aliases.length > 1 ? (
-                    <select
-                      aria-label={`Fallback alias for ${item.alias}`}
-                      value={item.fallback_alias ?? ""}
-                      onChange={(e) => void handleFallbackChange(item.id, e.target.value)}
-                      className="w-44 truncate rounded border border-[#d6d2c9] bg-white px-2 py-1.5 font-mono text-xs text-[#424852] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#0f766e]"
-                    >
-                      <option value="">No fallback</option>
-                      {aliases
-                        .filter((candidate) => candidate.id !== item.id)
-                        .map((candidate) => (
-                          <option key={candidate.id} value={candidate.alias}>
-                            Fallback: {candidate.alias}
-                          </option>
-                        ))}
-                    </select>
-                  ) : null}
-                  <button
-                    type="button"
-                    disabled={busy || item.ready}
-                    onClick={() => void handleActivate(item.id)}
-                    className={`rounded border px-3 py-1.5 text-xs font-medium focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#0f766e] ${
-                      item.ready
-                        ? "border-[#b9dfd6] bg-[#eef7f5] text-[#0f766e] opacity-80"
-                        : "border-[#0f766e] bg-[#eef7f5] text-[#0f766e] hover:bg-[#dfeeea] disabled:opacity-50"
-                    }`}
-                  >
-                    {activatingId === item.id
-                      ? "Activating..."
-                      : item.ready
-                        ? "Active"
-                        : "Activate"}
-                  </button>
-                  <button
-                    type="button"
-                    disabled={busy}
-                    aria-label={`Delete alias ${item.alias}`}
-                    onClick={() => void handleDelete(item.id)}
-                    className="rounded border border-[#d6d2c9] bg-white px-3 py-1.5 text-xs font-medium text-[#5a606b] hover:bg-[#f2f0ea] disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#0f766e]"
-                  >
-                    Delete
-                  </button>
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
+          <dl className="space-y-2.5 text-sm">
+            <div className="flex flex-wrap justify-between gap-x-4 gap-y-1 border-b border-[#f0ede6] pb-2">
+              <dt className="text-[#5a606b]">Gateway Model ID</dt>
+              <dd className="font-mono font-semibold text-[#16181d]">{GATEWAY_MODEL}</dd>
+            </div>
+            <div className="flex flex-wrap justify-between gap-x-4 gap-y-1 border-b border-[#f0ede6] pb-2">
+              <dt className="text-[#5a606b]">Active Runtime Model</dt>
+              <dd className="min-w-0 font-mono text-xs text-right text-[#16181d] break-all">
+                {activeModelLabel
+                  ? `${activeModelLabel} (${readyEntry?.runtime.type ?? "runtime"})`
+                  : "No model loaded (start one on Runtimes)"}
+              </dd>
+            </div>
+            <div className="flex flex-wrap justify-between gap-x-4 gap-y-1">
+              <dt className="text-[#5a606b]">OpenCode Context / Output</dt>
+              <dd className="font-mono text-xs text-[#16181d]">
+                {contextLimit.toLocaleString()} / {outputLimit.toLocaleString()} tokens
+              </dd>
+            </div>
+          </dl>
+        </article>
       </section>
 
       <section className="rounded-lg border border-[#e2dfd7] bg-white p-5 space-y-4">
@@ -594,7 +340,7 @@ export function IntegrationsPage({
           <div className="space-y-4">
             <div className="rounded border border-[#cfe0dc] bg-[#f4f9f7] p-4 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
+                <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-1.5">
                     <h3 className="text-xs font-semibold text-[#0f766e]">One-click OpenCode setup</h3>
                     <InfoTip
@@ -610,7 +356,7 @@ export function IntegrationsPage({
                 </div>
                 <button
                   type="button"
-                  disabled={ocBusy || aliases.length === 0}
+                  disabled={ocBusy}
                   onClick={() => void handleConfigureOpenCode()}
                   className="rounded bg-[#0f766e] px-3.5 py-1.5 text-xs font-medium text-white hover:bg-[#0d625b] disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0f766e]"
                 >
@@ -645,7 +391,7 @@ export function IntegrationsPage({
                     onChange={(e) => setOcSetDefault(e.target.checked)}
                     className="accent-[#0f766e]"
                   />
-                  Set <span className="font-mono">chassis/{primaryAlias}</span> as default
+                  Set <span className="font-mono">chassis/{GATEWAY_MODEL}</span> as default
                 </label>
               </div>
               {ocScope === "project" ? (
@@ -662,9 +408,9 @@ export function IntegrationsPage({
 
             <ol className="list-decimal list-inside space-y-1 text-xs text-[#424852]">
               <li>
-                Make sure your target alias above shows{" "}
-                <span className="font-mono text-[#0f766e]">ready</span> (click{" "}
-                <span className="font-medium text-[#16181d]">Activate</span> if needed).
+                Start a model on <span className="font-medium text-[#16181d]">Runtimes</span> so{" "}
+                <span className="font-mono text-[#0f766e]">{GATEWAY_MODEL}</span> shows{" "}
+                <span className="font-mono text-[#0f766e]">ready</span>.
               </li>
               <li>
                 Click <span className="font-medium text-[#16181d]">Configure OpenCode</span> above
@@ -674,7 +420,7 @@ export function IntegrationsPage({
               <li>
                 Run <span className="font-mono text-[#16181d]">opencode</span> (or{" "}
                 <span className="font-mono text-[#16181d]">
-                  opencode run --model chassis/{primaryAlias} --title test &quot;your prompt&quot;
+                  opencode run --model chassis/{GATEWAY_MODEL} --title test &quot;your prompt&quot;
                 </span>
                 ).
               </li>

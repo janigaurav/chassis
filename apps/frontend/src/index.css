@@ -17,6 +17,7 @@
     font-family: var(--font-sans);
     background-color: var(--chassis-bg);
     color: var(--chassis-text);
+    overflow-x: clip;
   }
 
   code,
@@ -30,6 +31,14 @@
     font-variant-numeric: tabular-nums;
   }
 
+  button,
+  a,
+  select,
+  input,
+  summary {
+    touch-action: manipulation;
+  }
+
   button:not(:disabled) {
     cursor: pointer;
   }
@@ -40,5 +49,11 @@
 
   button:not(:disabled):active {
     transform: translateY(0.5px);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    button:not(:disabled):active {
+      transform: none;
+    }
   }
 }

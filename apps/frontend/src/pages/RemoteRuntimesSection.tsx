@@ -476,29 +476,29 @@ export function RemoteRuntimesSection({
                 </div>
 
                 <dl className="space-y-2 text-sm">
-                  <div className="flex justify-between gap-4 border-b border-[#f0ede6] pb-1.5">
+                  <div className="flex flex-wrap justify-between gap-x-4 gap-y-1 border-b border-[#f0ede6] pb-1.5">
                     <dt className="text-[#5a606b]">Endpoint</dt>
-                    <dd className="font-mono text-xs text-right text-[#16181d] break-all">
+                    <dd className="min-w-0 font-mono text-xs text-right text-[#16181d] break-all">
                       {rt.endpoint ?? "N/A"}
                     </dd>
                   </div>
-                  <div className="flex justify-between gap-4 border-b border-[#f0ede6] pb-1.5">
+                  <div className="flex flex-wrap justify-between gap-x-4 gap-y-1 border-b border-[#f0ede6] pb-1.5">
                     <dt className="text-[#5a606b]">Status</dt>
-                    <dd className="font-mono text-xs text-[#16181d]">
+                    <dd className="min-w-0 font-mono text-xs text-right text-[#16181d]">
                       {active ? active.status : rt.available ? "configured" : "not configured"}
                     </dd>
                   </div>
                   {active ? (
                     <>
-                      <div className="flex justify-between gap-4">
+                      <div className="flex flex-wrap justify-between gap-x-4 gap-y-1">
                         <dt className="text-[#5a606b]">Model</dt>
-                        <dd className="font-mono text-xs text-[#16181d]">
+                        <dd className="min-w-0 font-mono text-xs text-right text-[#16181d] break-all">
                           {active.model_name ?? active.model_id}
                         </dd>
                       </div>
-                      <div className="flex justify-between gap-4">
+                      <div className="flex flex-wrap justify-between gap-x-4 gap-y-1">
                         <dt className="text-[#5a606b]">Remote model ID</dt>
-                        <dd className="font-mono text-xs text-[#16181d] break-all">
+                        <dd className="min-w-0 font-mono text-xs text-right text-[#16181d] break-all">
                           {String(active.config.remote_model_name ?? active.model_name ?? "")}
                         </dd>
                       </div>
@@ -575,18 +575,18 @@ export function RemoteRuntimesSection({
                         >
                           Quick Completion Check
                         </label>
-                        <div className="flex gap-2">
+                        <div className="flex flex-col sm:flex-row gap-2">
                           <input
                             id={`remote-probe-${rt.id}`}
                             type="text"
                             value={probePrompt}
                             onChange={(e) => setProbePrompt(e.target.value)}
-                            className="flex-1 rounded border border-[#d6d2c9] px-2.5 py-1.5 text-xs text-[#16181d]"
+                            className="min-w-0 flex-1 rounded border border-[#d6d2c9] px-2.5 py-2 sm:py-1.5 text-xs text-[#16181d]"
                           />
                           <button
                             type="submit"
                             disabled={busy}
-                            className="rounded bg-[#0f766e] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#0d625b] disabled:opacity-60"
+                            className="rounded bg-[#0f766e] px-3 py-2 sm:py-1.5 text-xs font-medium text-white hover:bg-[#0d625b] disabled:opacity-60 shrink-0"
                           >
                             {busyKey === `probe-${rt.id}` ? "Running..." : "Send"}
                           </button>
@@ -692,7 +692,7 @@ export function RemoteRuntimesSection({
                               >
                                 {inst.status}
                               </span>
-                              <span className="font-mono text-[#16181d]">
+                              <span className="min-w-0 font-mono text-[#16181d] break-all">
                                 {inst.model_name ?? inst.model_id}
                               </span>
                               {recordedTime ? (

@@ -60,11 +60,11 @@ export function HardwarePage({ info }: HardwarePageProps) {
             {devices.length > 0 ? (
               <div className="divide-y divide-[#f0ede6] border-t border-[#f0ede6] pt-2">
                 {devices.map((dev) => (
-                  <div key={dev.id} className="py-2 flex items-center justify-between text-xs">
-                    <span className="font-medium text-[#16181d]">
+                  <div key={dev.id} className="py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <span className="font-medium text-[#16181d] min-w-0 break-words">
                       <span className="font-mono text-[#0f766e]">{dev.id}</span> {dev.name}
                     </span>
-                    <span className="font-mono text-[#5a606b]">
+                    <span className="font-mono text-[#5a606b] shrink-0">
                       {dev.vram_free_mb !== null && dev.vram_total_mb !== null
                         ? `${dev.vram_free_mb} / ${dev.vram_total_mb} MiB free`
                         : dev.backend}
@@ -75,9 +75,9 @@ export function HardwarePage({ info }: HardwarePageProps) {
             ) : gpus.length > 0 ? (
               <div className="divide-y divide-[#f0ede6] border-t border-[#f0ede6] pt-2">
                 {gpus.map((gpu) => (
-                  <div key={gpu.name} className="py-2 flex items-center justify-between text-xs">
-                    <span className="font-medium text-[#16181d]">{gpu.name}</span>
-                    <span className="font-mono text-[#5a606b]">
+                  <div key={gpu.name} className="py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <span className="font-medium text-[#16181d] min-w-0 break-words">{gpu.name}</span>
+                    <span className="font-mono text-[#5a606b] shrink-0">
                       {gpu.vram_total_mb ? `${gpu.vram_total_mb} MiB` : gpu.vendor}
                     </span>
                   </div>

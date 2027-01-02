@@ -8,7 +8,6 @@ import { OverviewPage } from "./pages/OverviewPage";
 import { RuntimesPage } from "./pages/RuntimesPage";
 import { SettingsPage } from "./pages/SettingsPage";
 import {
-  fetchAliases,
   fetchApiKeyInfo,
   fetchModels,
   fetchPresets,
@@ -19,7 +18,6 @@ import {
   fetchSystemInfo,
 } from "./services/api";
 import type {
-  AliasItem,
   ApiKeyInfo,
   GatewayRequestItem,
   LlamaPresetItem,
@@ -57,7 +55,6 @@ export function App() {
   const [models, setModels] = useState<ModelItem[]>([]);
   const [presets, setPresets] = useState<LlamaPresetItem[]>([]);
   const [runtimes, setRuntimes] = useState<RuntimeItem[]>([]);
-  const [aliases, setAliases] = useState<AliasItem[]>([]);
   const [apiKeyInfo, setApiKeyInfo] = useState<ApiKeyInfo | null>(null);
   const [recentRequests, setRecentRequests] = useState<GatewayRequestItem[]>([]);
   const [preselectedModelId, setPreselectedModelId] = useState<string | null>(null);
@@ -75,7 +72,6 @@ export function App() {
         modelsRes,
         presetsRes,
         runtimesRes,
-        aliasesRes,
         keyRes,
         reqsRes,
       ] = await Promise.all([
@@ -85,7 +81,6 @@ export function App() {
         fetchModels(),
         fetchPresets(),
         fetchRuntimes(),
-        fetchAliases(),
         fetchApiKeyInfo(false),
         fetchRecentRequests(15),
       ]);
@@ -95,7 +90,6 @@ export function App() {
       setModels(modelsRes.models);
       setPresets(presetsRes.presets);
       setRuntimes(runtimesRes.runtimes);
-      setAliases(aliasesRes.aliases);
       setApiKeyInfo(keyRes);
       setRecentRequests(reqsRes.requests);
       setLastUpdated(new Date().toLocaleTimeString());
@@ -137,13 +131,11 @@ export function App() {
 
   const refreshRuntimesOnly = useCallback(async () => {
     try {
-      const [runtimesRes, aliasesRes, healthRes] = await Promise.all([
+      const [runtimesRes, healthRes] = await Promise.all([
         fetchRuntimes(),
-        fetchAliases(),
         fetchSystemHealth(),
       ]);
       setRuntimes(runtimesRes.runtimes);
-      setAliases(aliasesRes.aliases);
       setHealth(healthRes);
     } catch {
       // Keep existing state on transient poll failure; full refresh surfaces errors.
@@ -230,12 +222,10 @@ export function App() {
 
       {activeSection === "integrations" ? (
         <IntegrationsPage
-          aliases={aliases}
           models={models}
           runtimes={runtimes}
           defaultContextLength={defaultContextLength}
           apiKeyInfo={apiKeyInfo}
-          onRefresh={() => loadData()}
           onApiKeyUpdated={(next) => setApiKeyInfo(next)}
         />
       ) : null}

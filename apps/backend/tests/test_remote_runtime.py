@@ -400,7 +400,6 @@ def test_remote_gateway_auth_injection_and_restart_persistence(
     fake_openai: FakeOpenAIServer,
 ) -> None:
     model_id: str | None = None
-    alias_id: str | None = None
     api_key: str | None = None
     rt_id: str | None = None
 
@@ -423,15 +422,6 @@ def test_remote_gateway_auth_injection_and_restart_persistence(
         )
         assert started.status_code == 200
 
-        alias_res = ctrl.post(
-            "/api/v1/aliases",
-            json={"alias": "remote-fast", "model_id": model_id},
-        )
-        assert alias_res.status_code == 201
-        alias_id = alias_res.json()["alias"]["id"]
-        assert alias_res.json()["alias"]["runtime_type"] == "remote_openai"
-        assert alias_res.json()["alias"]["ready"] is True
-
         api_key = ctrl.get(
             "/api/v1/settings/api-key", params={"reveal": "true"}
         ).json()["api_key"]
@@ -442,7 +432,7 @@ def test_remote_gateway_auth_injection_and_restart_persistence(
 
             models_res = gw.get("/v1/models", headers=headers)
             assert models_res.status_code == 200
-            entry = next(m for m in models_res.json()["data"] if m["id"] == "remote-fast")
+            entry = next(m for m in models_res.json()["data"] if m["id"] == "chassis-default")
             assert entry["chassis"]["runtime_type"] == "remote_openai"
             assert entry["chassis"]["ready"] is True
 
@@ -450,12 +440,12 @@ def test_remote_gateway_auth_injection_and_restart_persistence(
                 "/v1/chat/completions",
                 headers=headers,
                 json={
-                    "model": "remote-fast",
+                    "model": "chassis-default",
                     "messages": [{"role": "user", "content": "hello"}],
                 },
             )
             assert chat.status_code == 200
-            assert chat.json()["model"] == "remote-fast"
+            assert chat.json()["model"] == "chassis-default"
             assert chat.json()["choices"][0]["message"]["content"] == (
                 "remote reply from Qwen/Qwen3-4B-Instruct"
             )
@@ -469,14 +459,14 @@ def test_remote_gateway_auth_injection_and_restart_persistence(
                 "/v1/chat/completions",
                 headers=headers,
                 json={
-                    "model": "remote-fast",
+                    "model": "chassis-default",
                     "messages": [{"role": "user", "content": "stream"}],
                     "stream": True,
                 },
             ) as sse:
                 assert sse.status_code == 200
                 lines = [line for line in sse.iter_lines() if line]
-                assert any('"model":"remote-fast"' in line for line in lines)
+                assert any('"model":"chassis-default"' in line for line in lines)
                 assert any("streamed from Qwen/Qwen3-4B-Instruct" in line for line in lines)
                 assert lines[-1] == "data: [DONE]"
             upstream_stream = fake_openai.requests[-1]
@@ -487,7 +477,7 @@ def test_remote_gateway_auth_injection_and_restart_persistence(
                 "/v1/chat/completions",
                 headers=headers,
                 json={
-                    "model": "remote-fast",
+                    "model": "chassis-default",
                     "messages": [{"role": "user", "content": "trigger-unauthorized"}],
                 },
             )
@@ -499,7 +489,7 @@ def test_remote_gateway_auth_injection_and_restart_persistence(
             assert any(item["backend_type"] == "remote_openai" for item in requests_log)
 
     # Simulate a full control-plane restart: in-memory handles are gone, DB persists.
-    assert model_id and alias_id and api_key and rt_id
+    assert model_id and api_key and rt_id
     restarted_app = create_app(test_config)
     with TestClient(restarted_app) as ctrl:
         runtimes = ctrl.get("/api/v1/runtimes").json()["runtimes"]
@@ -516,12 +506,12 @@ def test_remote_gateway_auth_injection_and_restart_persistence(
                 "/v1/chat/completions",
                 headers={"Authorization": f"Bearer {api_key}"},
                 json={
-                    "model": "remote-fast",
+                    "model": "chassis-default",
                     "messages": [{"role": "user", "content": "after restart"}],
                 },
             )
             assert chat.status_code == 200
-            assert chat.json()["model"] == "remote-fast"
+            assert chat.json()["model"] == "chassis-default"
             assert fake_openai.requests[-1]["authorization"] == f"Bearer {REMOTE_SECRET}"
             assert fake_openai.requests[-1]["body"]["model"] == "Qwen/Qwen3-4B-Instruct"
 
@@ -635,17 +625,12 @@ def test_remote_runtime_connects_without_local_model(
         assert models[0]["repository"] == "Cloud GPU API"
         assert models[0]["name"] == "Qwen/Qwen2.5-Coder-32B-Instruct"
 
-        alias_res = client.post(
-            "/api/v1/aliases",
-            json={"alias": "cloud-coder", "model_id": model_id},
-        )
-        assert alias_res.status_code == 201
-        alias_id = alias_res.json()["alias"]["id"]
-
         stop = client.post(f"/api/v1/runtimes/{rt_id}/stop", json={"instance_id": instance["id"]})
         assert stop.status_code == 200
 
-        activated = client.post(f"/api/v1/aliases/{alias_id}/activate")
-        assert activated.status_code == 200
-        assert activated.json()["alias"]["ready"] is True
-        assert activated.json()["alias"]["endpoint"] == fake_openai.base_url
+        restarted = client.post(
+            f"/api/v1/runtimes/{rt_id}/restart",
+            json={"instance_id": instance["id"]},
+        )
+        assert restarted.status_code == 200
+        assert restarted.json()["instance"]["status"] == "ready"

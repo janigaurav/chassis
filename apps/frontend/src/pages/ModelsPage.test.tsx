@@ -1,8 +1,9 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ModelsPage } from "./ModelsPage";
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
 });
 
@@ -276,5 +277,326 @@ describe("ModelsPage", () => {
         expect.objectContaining({ method: "POST" }),
       );
     });
+  });
+
+  it("imports from default models folder when Local GGUF File or Folder is left blank", async () => {
+    const onRefresh = vi.fn();
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.startsWith("/api/v1/models/downloads")) {
+        return new Response(JSON.stringify({ downloads: [] }), { status: 200 });
+      }
+      if (url === "/api/v1/models/import" && init?.method === "POST") {
+        return new Response(
+          JSON.stringify({ imported_count: 1, presets: null, models: [] }),
+          { status: 200 },
+        );
+      }
+      return new Response("Not found", { status: 404 });
+    });
+
+    render(
+      <ModelsPage
+        models={[]}
+        defaultModelsDir={"D:\\Projects\\chassis\\models"}
+        defaultPresetsFile=""
+        onRefresh={onRefresh}
+        onLoadModel={vi.fn()}
+      />,
+    );
+
+    const input = screen.getByLabelText("Local GGUF File or Folder") as HTMLInputElement;
+    expect(input.value).toBe("D:\\Projects\\chassis\\models");
+
+    fireEvent.change(input, { target: { value: "   " } });
+    fireEvent.click(screen.getByRole("button", { name: "Import GGUF" }));
+
+    await waitFor(() => {
+      expect(screen.getByRole("status")).toHaveTextContent("Imported 1 GGUF model(s).");
+    });
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/v1/models/import",
+      expect.objectContaining({
+        method: "POST",
+        body: JSON.stringify({ path: "D:\\Projects\\chassis\\models", recursive: true }),
+      }),
+    );
+    expect(onRefresh).toHaveBeenCalled();
+  });
+
+  it("clears failed download entries and deletes downloaded model files with confirmation", async () => {
+    const onRefresh = vi.fn();
+    let downloadsList = [
+      {
+        id: "job-failed",
+        model_id: "m-fail",
+        model_name: "Failed-Q4",
+        repository: "Qwen/Failed-GGUF",
+        filename: "Failed-Q4.gguf",
+        source_url: "https://huggingface.co/...",
+        destination_path: "C:\\Models\\Qwen\\Failed-GGUF\\Failed-Q4.gguf",
+        total_bytes: 1000,
+        downloaded_bytes: 200,
+        progress_percent: 20,
+        status: "failed",
+        error: "Network dropped.",
+        resumable: true,
+      },
+    ];
+
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.startsWith("/api/v1/models/downloads?limit=")) {
+        return new Response(JSON.stringify({ downloads: downloadsList }), { status: 200 });
+      }
+      if (
+        url === "/api/v1/models/downloads/job-failed?delete_partial=true&remove=true" &&
+        init?.method === "DELETE"
+      ) {
+        downloadsList = [];
+        return new Response(
+          JSON.stringify({
+            job: { id: "job-failed", status: "failed" },
+            removed: true,
+          }),
+          { status: 200 },
+        );
+      }
+      if (url === "/api/v1/models/m-dl?delete_file=true" && init?.method === "DELETE") {
+        return new Response(
+          JSON.stringify({ deleted: true, id: "m-dl", file_deleted: true }),
+          { status: 200 },
+        );
+      }
+      return new Response("Not found", { status: 404 });
+    });
+
+    render(
+      <ModelsPage
+        models={[
+          {
+            id: "m-dl",
+            name: "Qwen3-4B-Q4_K_M",
+            provider: "huggingface",
+            repository: "Qwen/Qwen3-4B-GGUF",
+            filename: "Qwen3-4B-Q4_K_M.gguf",
+            local_path: "C:\\Models\\Qwen\\Qwen3-4B-GGUF\\Qwen3-4B-Q4_K_M.gguf",
+            mmproj_path: null,
+            file_exists: true,
+            format: "GGUF",
+            quantization: "Q4_K_M",
+            architecture: null,
+            parameters: "4B",
+            context_length: null,
+            file_size_bytes: 2500000000,
+            license: "apache-2.0",
+            download_status: "completed",
+            created_at: "2027-01-01T00:00:00Z",
+            updated_at: "2027-01-01T00:00:00Z",
+          },
+        ]}
+        defaultModelsDir={"C:\\Models"}
+        defaultPresetsFile=""
+        onRefresh={onRefresh}
+        onLoadModel={vi.fn()}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("failed")).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Remove Failed-Q4.gguf from downloads" }));
+    await waitFor(() => {
+      expect(screen.queryByText("failed")).not.toBeInTheDocument();
+    });
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/v1/models/downloads/job-failed?delete_partial=true&remove=true",
+      expect.objectContaining({ method: "DELETE" }),
+    );
+
+    expect(screen.queryByRole("button", { name: /Unregister/i })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Delete file Qwen3-4B-Q4_K_M" }));
+    fireEvent.click(screen.getByRole("button", { name: "Confirm delete file Qwen3-4B-Q4_K_M" }));
+
+    await waitFor(() => {
+      expect(screen.getByText("Model and file deleted from disk.")).toBeInTheDocument();
+    });
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/v1/models/m-dl?delete_file=true",
+      expect.objectContaining({ method: "DELETE" }),
+    );
+  });
+
+  it("shows download complete toast only (no completed card) and counts 10s only while window is active", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let focused = true;
+    vi.spyOn(document, "hasFocus").mockImplementation(() => focused);
+
+    let pollStep = 0;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.startsWith("/api/v1/models/downloads?limit=")) {
+        pollStep += 1;
+        return new Response(
+          JSON.stringify({
+            downloads: [
+              {
+                id: "job-1",
+                model_id: "m-1",
+                model_name: "Qwen3-4B-Q4_K_M",
+                repository: "Qwen/Qwen3-4B-GGUF",
+                filename: "Qwen3-4B-Q4_K_M.gguf",
+                source_url: "https://huggingface.co/...",
+                destination_path: "C:\\Models\\Qwen\\Qwen3-4B-GGUF\\Qwen3-4B-Q4_K_M.gguf",
+                total_bytes: 1000,
+                downloaded_bytes: pollStep === 1 ? 500 : 1000,
+                progress_percent: pollStep === 1 ? 50 : 100,
+                status: pollStep === 1 ? "downloading" : "completed",
+                error: null,
+                resumable: false,
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response("Not found", { status: 404 });
+    });
+
+    render(
+      <ModelsPage
+        models={[]}
+        defaultModelsDir={"C:\\Models"}
+        defaultPresetsFile=""
+        onRefresh={vi.fn()}
+        onLoadModel={vi.fn()}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("downloading")).toBeInTheDocument();
+    });
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1500);
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText("Download complete")).toBeInTheDocument();
+    });
+    expect(screen.queryByText("completed")).not.toBeInTheDocument();
+    expect(screen.queryByText(/Downloads \(/)).not.toBeInTheDocument();
+
+    // Count 4s while window is active -> toast still visible (6s left)
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(4000);
+    });
+    expect(screen.getByText("Download complete")).toBeInTheDocument();
+
+    // Blur window -> timer pauses; even 30s later toast must remain visible
+    focused = false;
+    act(() => {
+      window.dispatchEvent(new Event("blur"));
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(30000);
+    });
+    expect(screen.getByText("Download complete")).toBeInTheDocument();
+
+    // Focus window -> remaining 6s count down and toast disappears
+    focused = true;
+    act(() => {
+      window.dispatchEvent(new Event("focus"));
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5500);
+    });
+    expect(screen.getByText("Download complete")).toBeInTheDocument();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(600);
+    });
+    expect(screen.queryByText("Download complete")).not.toBeInTheDocument();
+  });
+
+  it("stacks multiple completed download toasts at top-right", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.spyOn(document, "hasFocus").mockReturnValue(true);
+
+    let pollStep = 0;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.startsWith("/api/v1/models/downloads?limit=")) {
+        pollStep += 1;
+        const status = pollStep === 1 ? "downloading" : "completed";
+        return new Response(
+          JSON.stringify({
+            downloads: [
+              {
+                id: "job-a",
+                model_id: "m-a",
+                model_name: "Model-A",
+                repository: "org/a",
+                filename: "Model-A.gguf",
+                source_url: "https://huggingface.co/...",
+                destination_path: "C:\\Models\\org\\a\\Model-A.gguf",
+                total_bytes: 1000,
+                downloaded_bytes: status === "completed" ? 1000 : 500,
+                progress_percent: status === "completed" ? 100 : 50,
+                status,
+                error: null,
+                resumable: false,
+              },
+              {
+                id: "job-b",
+                model_id: "m-b",
+                model_name: "Model-B",
+                repository: "org/b",
+                filename: "Model-B.gguf",
+                source_url: "https://huggingface.co/...",
+                destination_path: "C:\\Models\\org\\b\\Model-B.gguf",
+                total_bytes: 1000,
+                downloaded_bytes: status === "completed" ? 1000 : 500,
+                progress_percent: status === "completed" ? 100 : 50,
+                status,
+                error: null,
+                resumable: false,
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response("Not found", { status: 404 });
+    });
+
+    render(
+      <ModelsPage
+        models={[]}
+        defaultModelsDir={"C:\\Models"}
+        defaultPresetsFile=""
+        onRefresh={vi.fn()}
+        onLoadModel={vi.fn()}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getAllByText("downloading")).toHaveLength(2);
+    });
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1500);
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText("Model-A.gguf")).toBeInTheDocument();
+      expect(screen.getByText("Model-B.gguf")).toBeInTheDocument();
+    });
+    const toasts = screen.getAllByRole("status");
+    expect(toasts).toHaveLength(2);
+    expect(toasts[0].parentElement?.className).toContain("top-4");
+    expect(toasts[0].parentElement?.className).toContain("right-4");
+    expect(toasts[0].parentElement?.className).toContain("flex-col");
   });
 });

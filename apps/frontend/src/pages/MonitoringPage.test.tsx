@@ -140,7 +140,7 @@ describe("MonitoringPage", () => {
     await waitFor(() => {
       expect(screen.getByText(/No gateway requests recorded yet/)).toBeInTheDocument();
     });
-    expect(screen.getByText("No alias traffic recorded yet.")).toBeInTheDocument();
+    expect(screen.getByText("No gateway traffic recorded yet.")).toBeInTheDocument();
   });
 
   it("shows error alert when metrics endpoint fails", async () => {

@@ -235,7 +235,58 @@ def get_model(db: Session, model_id: str) -> Model | None:
     return db.get(Model, model_id)
 
 
-def delete_model(db: Session, model_id: str) -> bool:
+def _delete_model_files(model_path: Path, allowed_dir: Path | None) -> None:
+    resolved_target = model_path.resolve()
+    if allowed_dir is not None:
+        resolved_root = allowed_dir.resolve()
+        if not resolved_target.is_relative_to(resolved_root):
+            raise ModelImportError(
+                f"Refusing to delete file outside configured models directory ({resolved_root}). "
+                "Remove the entry instead to keep external files intact.",
+                code="outside_models_dir",
+            )
+    else:
+        resolved_root = None
+
+    try:
+        shard_match = _SHARD_RE.match(resolved_target.name)
+        if shard_match and resolved_target.parent.is_dir():
+            prefix = shard_match.group("prefix")
+            total = shard_match.group("total")
+            pattern = re.compile(
+                rf"^{re.escape(prefix)}-\d{{5}}-of-{re.escape(total)}\.gguf$",
+                re.IGNORECASE,
+            )
+            for sibling in list(resolved_target.parent.iterdir()):
+                if sibling.is_file() and pattern.match(sibling.name):
+                    sibling.unlink(missing_ok=True)
+                    Path(f"{sibling}.part").unlink(missing_ok=True)
+        else:
+            resolved_target.unlink(missing_ok=True)
+            Path(f"{resolved_target}.part").unlink(missing_ok=True)
+    except OSError as exc:
+        raise ModelImportError(
+            f"Could not delete model file '{resolved_target}': {exc}",
+            code="delete_file_failed",
+        ) from exc
+
+    if resolved_root is not None:
+        parent = resolved_target.parent
+        while parent != resolved_root and parent.is_relative_to(resolved_root):
+            try:
+                parent.rmdir()
+            except OSError:
+                break
+            parent = parent.parent
+
+
+def delete_model(
+    db: Session,
+    model_id: str,
+    *,
+    delete_file: bool = False,
+    allowed_dir: Path | None = None,
+) -> bool:
     model = db.get(Model, model_id)
     if model is None:
         return False
@@ -243,7 +294,9 @@ def delete_model(db: Session, model_id: str) -> bool:
         db.execute(
             select(RuntimeInstance).where(
                 RuntimeInstance.model_id == model_id,
-                RuntimeInstance.status.in_(("starting", "loading", "ready", "unhealthy")),
+                RuntimeInstance.status.in_(
+                    ("starting", "loading", "ready", "unhealthy", "restarting")
+                ),
             )
         )
         .scalars()
@@ -251,7 +304,7 @@ def delete_model(db: Session, model_id: str) -> bool:
     )
     if active_instance is not None:
         raise ModelImportError(
-            "Stop the active runtime instance for this model before unregistering it.",
+            "Stop the active runtime instance for this model before removing it.",
             code="model_in_use",
         )
     active_download = (
@@ -266,9 +319,11 @@ def delete_model(db: Session, model_id: str) -> bool:
     )
     if active_download is not None:
         raise ModelImportError(
-            "Cancel the active download for this model before unregistering it.",
+            "Cancel the active download for this model before removing it.",
             code="model_downloading",
         )
+    if delete_file and model.local_path:
+        _delete_model_files(Path(model.local_path), allowed_dir=allowed_dir)
     profile_row = db.get(Setting, f"model_profile.{model_id}")
     if profile_row is not None:
         db.delete(profile_row)

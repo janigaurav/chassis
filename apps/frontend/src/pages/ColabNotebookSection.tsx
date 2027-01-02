@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from "react";
+import { ContextSizeField } from "../components/ContextSizeField";
 import { InfoTip } from "../components/InfoTip";
 import {
   generateColabNotebook,
@@ -414,22 +415,15 @@ export function ColabNotebookSection({ onGenerated }: ColabNotebookSectionProps)
           </div>
         </div>
 
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-          <div>
-            <label htmlFor="colab-ctx" className="block text-sm font-medium text-[#2d323b]">
-              Colab Context Size
-            </label>
-            <input
-              id="colab-ctx"
-              type="number"
-              min={512}
-              max={131072}
-              step={512}
-              value={ctxSize}
-              onChange={(e) => setCtxSize(e.target.value)}
-              className="mt-1 w-full rounded border border-[#d6d2c9] bg-white px-3 py-2 font-mono text-sm text-[#16181d]"
-            />
-          </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <ContextSizeField
+            id="colab-ctx"
+            label="Colab Context Size"
+            value={ctxSize}
+            onChange={setCtxSize}
+            min={512}
+            max={131072}
+          />
           <div>
             <label htmlFor="colab-parallel" className="block text-sm font-medium text-[#2d323b]">
               Colab Parallel Slots

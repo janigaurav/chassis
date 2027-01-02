@@ -4,13 +4,15 @@ from __future__ import annotations
 
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_db, get_runtime_manager
 from app.core.exceptions import ChassisError
 from app.services.colab_service import build_colab_notebook
+from app.services.log_stream import stream_log_events
 from app.services.runtime_service import RuntimeManager, StartRuntimeParams
 
 router = APIRouter(prefix="/runtimes", tags=["runtimes"])
@@ -337,6 +339,44 @@ def runtime_logs(
         )
     except ChassisError as exc:
         raise _translate_runtime_error(exc) from exc
+
+
+@router.get("/{runtime_id}/logs/stream")
+def stream_runtime_logs(
+    runtime_id: str,
+    request: Request,
+    manager: Annotated[RuntimeManager, Depends(get_runtime_manager)],
+    instance_id: str | None = Query(default=None),
+    lines: int = Query(default=150, ge=1, le=1000),
+) -> StreamingResponse:
+    session_factory = request.app.state.session_factory
+
+    def _resolve() -> tuple[str, Any]:
+        with session_factory() as session:
+            return manager.resolve_log_target(
+                session,
+                runtime_id=runtime_id,
+                instance_id=instance_id,
+            )
+
+    try:
+        _resolve()
+    except ChassisError as exc:
+        raise _translate_runtime_error(exc) from exc
+
+    return StreamingResponse(
+        stream_log_events(
+            request=request,
+            resolve_target=_resolve,
+            lines=lines,
+            recheck_target=instance_id is None,
+        ),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache, no-store",
+            "X-Accel-Buffering": "no",
+        },
+    )
 
 
 @router.post("/{runtime_id}/test-completion")

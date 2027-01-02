@@ -157,13 +157,13 @@ export function OllamaSection({ runtimes, models, onRefresh }: OllamaSectionProp
 
       {active ? (
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#f0ede6] pt-3">
-          <div className="text-sm text-[#16181d]">
+          <div className="min-w-0 text-sm text-[#16181d] break-all">
             Active model:{" "}
             <span className="font-mono text-xs">
               {String(active.config.remote_model_name ?? active.model_name ?? active.model_id)}
             </span>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               disabled={busy}

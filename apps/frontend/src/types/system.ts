@@ -227,22 +227,6 @@ export interface LogsResponse {
   lines: string[];
 }
 
-export interface AliasItem {
-  id: string;
-  alias: string;
-  model_id: string;
-  model_name: string | null;
-  runtime_instance_id: string | null;
-  runtime_type: string | null;
-  runtime_status: string;
-  endpoint: string | null;
-  ready: boolean;
-  enabled: boolean;
-  priority: number;
-  fallback_alias?: string | null;
-  created_at: string;
-}
-
 export interface ApiKeyInfo {
   configured: boolean;
   prefix: string;

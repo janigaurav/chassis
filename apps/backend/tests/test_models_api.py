@@ -89,3 +89,54 @@ def test_find_sibling_mmproj_matches_and_rejects_ambiguous_ties(tmp_path: Path) 
     _write_fake_gguf(unrelated / "mmproj-Alpha.gguf")
     _write_fake_gguf(unrelated / "mmproj-Beta.gguf")
     assert find_sibling_mmproj(unrelated_model) is None
+
+
+def test_import_defaults_to_configured_models_directory_when_path_omitted(
+    test_config: ChassisConfig,
+) -> None:
+    _write_fake_gguf(test_config.models_dir / "DefaultModel-Q4_K_M.gguf")
+
+    app = create_app(test_config)
+    with TestClient(app) as client:
+        res = client.post("/api/v1/models/import", json={"path": None, "recursive": True})
+        assert res.status_code == 200
+        data = res.json()
+        assert data["imported_count"] == 1
+        assert data["models"][0]["name"] == "DefaultModel-Q4_K_M"
+
+        blank = client.post("/api/v1/models/import", json={"path": "   ", "recursive": True})
+        assert blank.status_code == 200
+        assert blank.json()["imported_count"] == 1
+
+
+def test_delete_model_file_respects_models_directory_boundary(
+    test_config: ChassisConfig,
+    tmp_path: Path,
+) -> None:
+    inside_dir = test_config.models_dir / "org" / "repo"
+    inside_file = inside_dir / "InsideModel-Q4_K_M.gguf"
+    _write_fake_gguf(inside_file)
+
+    outside_file = tmp_path / "external" / "OutsideModel-Q4_K_M.gguf"
+    _write_fake_gguf(outside_file)
+
+    app = create_app(test_config)
+    with TestClient(app) as client:
+        res_in = client.post("/api/v1/models/import", json={"path": str(inside_file)})
+        assert res_in.status_code == 200
+        inside_id = res_in.json()["models"][0]["id"]
+
+        res_out = client.post("/api/v1/models/import", json={"path": str(outside_file)})
+        assert res_out.status_code == 200
+        outside_id = res_out.json()["models"][0]["id"]
+
+        blocked = client.delete(f"/api/v1/models/{outside_id}?delete_file=true")
+        assert blocked.status_code == 400
+        assert outside_file.is_file()
+
+        deleted = client.delete(f"/api/v1/models/{inside_id}?delete_file=true")
+        assert deleted.status_code == 200
+        assert deleted.json()["file_deleted"] is True
+        assert not inside_file.exists()
+        assert not inside_dir.exists()
+        assert test_config.models_dir.is_dir()

@@ -1,15 +1,15 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { IntegrationsPage } from "./IntegrationsPage";
-import type { AliasItem, ModelItem, RuntimeItem } from "../types/system";
+import type { ModelItem, RuntimeItem } from "../types/system";
 
-const modelA: ModelItem = {
-  id: "m-1",
-  name: "Qwen3-4B-Instruct",
+const modelB: ModelItem = {
+  id: "m-2",
+  name: "Qwen3-4B-Q4_K_M",
   provider: "local_filesystem",
   repository: null,
-  filename: "Qwen3-4B-Instruct.gguf",
-  local_path: "C:\\Models\\Qwen3-4B-Instruct.gguf",
+  filename: "Qwen3-4B-Q4_K_M.gguf",
+  local_path: "C:\\Models\\Qwen3-4B-Q4_K_M.gguf",
   mmproj_path: null,
   file_exists: true,
   format: "GGUF",
@@ -22,29 +22,6 @@ const modelA: ModelItem = {
   download_status: "completed",
   created_at: "2027-01-01T00:00:00Z",
   updated_at: "2027-01-01T00:00:00Z",
-};
-
-const modelB: ModelItem = {
-  ...modelA,
-  id: "m-2",
-  name: "Qwen3-4B-Q4_K_M",
-  filename: "Qwen3-4B-Q4_K_M.gguf",
-  local_path: "C:\\Models\\Qwen3-4B-Q4_K_M.gguf",
-};
-
-const aliasUnready: AliasItem = {
-  id: "a-1",
-  alias: "coding-fast",
-  model_id: "m-1",
-  model_name: "Qwen3-4B-Instruct",
-  runtime_instance_id: null,
-  runtime_type: "llama.cpp",
-  runtime_status: "stopped",
-  endpoint: null,
-  ready: false,
-  enabled: true,
-  priority: 100,
-  created_at: "2027-01-01T00:00:00Z",
 };
 
 const runtimeWithActiveB: RuntimeItem = {
@@ -82,14 +59,20 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe("IntegrationsPage alias switching", () => {
-  it("changes alias target inline and binds to the active running model in one click", async () => {
-    const onRefresh = vi.fn();
+describe("IntegrationsPage", () => {
+  it("shows chassis-default target, configures OpenCode, and switches to curl snippet", async () => {
     const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const url = typeof input === "string" ? input : input.toString();
-      if (url === "/api/v1/aliases/a-1" && init?.method === "PUT") {
+      if (url === "/api/v1/settings/integrations/opencode" && init?.method === "POST") {
         return new Response(
-          JSON.stringify({ alias: { ...aliasUnready, model_id: "m-2", ready: true } }),
+          JSON.stringify({
+            path: "C:\\demo\\opencode.json",
+            backup_path: null,
+            updated_existing: false,
+            alias: "chassis-default",
+            model: "chassis/chassis-default",
+            gateway_url: "http://127.0.0.1:4000/v1",
+          }),
           { status: 200 },
         );
       }
@@ -98,58 +81,57 @@ describe("IntegrationsPage alias switching", () => {
 
     render(
       <IntegrationsPage
-        aliases={[aliasUnready]}
-        models={[modelA, modelB]}
+        models={[modelB]}
         runtimes={[runtimeWithActiveB]}
         apiKeyInfo={null}
-        onRefresh={onRefresh}
         onApiKeyUpdated={vi.fn()}
       />,
     );
 
-    const targetSelect = screen.getByLabelText("Target model for coding-fast");
-    fireEvent.change(targetSelect, { target: { value: "m-2" } });
+    expect(screen.getByText("Gateway Model Target")).toBeInTheDocument();
+    expect(screen.getByText("Qwen3-4B-Q4_K_M (llama.cpp)")).toBeInTheDocument();
+    expect(screen.getByText(/"model": "chassis\/chassis-default"/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Configure OpenCode" }));
     await waitFor(() => {
-      expect(fetchMock).toHaveBeenCalledWith(
-        "/api/v1/aliases/a-1",
-        expect.objectContaining({
-          method: "PUT",
-          body: JSON.stringify({ model_id: "m-2" }),
-        }),
+      expect(screen.getByRole("status")).toHaveTextContent(
+        "OpenCode configured at C:\\demo\\opencode.json.",
       );
     });
-
-    fireEvent.click(screen.getByRole("button", { name: "Use active (Qwen3-4B-Q4_K_M)" }));
-    await waitFor(() => {
-      expect(fetchMock).toHaveBeenCalledWith(
-        "/api/v1/aliases/a-1",
-        expect.objectContaining({
-          method: "PUT",
-          body: JSON.stringify({ model_id: "m-2", runtime_instance_id: "inst-b" }),
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/v1/settings/integrations/opencode",
+      expect.objectContaining({
+        method: "POST",
+        body: JSON.stringify({
+          scope: "global",
+          alias: "chassis-default",
+          context_limit: 8192,
+          output_limit: 2048,
+          set_default_model: true,
         }),
-      );
-    });
-    expect(onRefresh).toHaveBeenCalledTimes(2);
+      }),
+    );
 
-    const helpBtn = screen.getByRole("button", { name: "Help: Model Aliases" });
+    fireEvent.click(screen.getByRole("button", { name: "curl" }));
+    expect(screen.getByText(/"model":"chassis-default"/)).toBeInTheDocument();
+
+    const helpBtn = screen.getByRole("button", { name: "Help: Gateway Model Target" });
     fireEvent.click(helpBtn);
-    expect(screen.getByRole("tooltip")).toHaveTextContent(/Stable model names/i);
+    expect(screen.getByRole("tooltip")).toHaveTextContent(/chassis-default/i);
     fireEvent.keyDown(document, { key: "Escape" });
     expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
   });
 
-  it("shows disabled Active state on already-ready aliases", () => {
+  it("shows unloaded state when no runtime is active", () => {
     render(
       <IntegrationsPage
-        aliases={[{ ...aliasUnready, ready: true, runtime_status: "ready" }]}
-        models={[modelA]}
-        runtimes={[runtimeWithActiveB]}
+        models={[modelB]}
+        runtimes={[{ ...runtimeWithActiveB, active_instance: null }]}
         apiKeyInfo={null}
-        onRefresh={vi.fn()}
         onApiKeyUpdated={vi.fn()}
       />,
     );
-    const activeBtn = screen.getByRole("button", { name: "Active" });
-    expect(activeBtn).toBeDisabled();
+    expect(screen.getByText("unloaded")).toBeInTheDocument();
+    expect(screen.getByText("No model loaded (start one on Runtimes)")).toBeInTheDocument();
   });
 });

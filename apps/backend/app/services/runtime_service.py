@@ -1477,13 +1477,13 @@ class RuntimeManager:
         )
         return self._refresh_instance_health(db, instance)
 
-    def read_logs(
+    def resolve_log_target(
         self,
         db: Session,
         runtime_id: str,
         instance_id: str | None = None,
-        lines: int = 100,
-    ) -> dict[str, Any]:
+    ) -> tuple[str, Path]:
+        """Resolve the `(instance_id, log_path)` pair for a runtime log query."""
         instance = self._resolve_target_instance(
             db, runtime_id, instance_id=instance_id, active_only=False
         )
@@ -1505,13 +1505,25 @@ class RuntimeManager:
             if handle is not None
             else (self.config.logs_dir / "runtimes" / fallback_name)
         )
+        return instance.id, log_path
+
+    def read_logs(
+        self,
+        db: Session,
+        runtime_id: str,
+        instance_id: str | None = None,
+        lines: int = 100,
+    ) -> dict[str, Any]:
+        resolved_instance_id, log_path = self.resolve_log_target(
+            db, runtime_id=runtime_id, instance_id=instance_id
+        )
         if not log_path.is_file():
-            return {"instance_id": instance.id, "log_path": str(log_path), "lines": []}
+            return {"instance_id": resolved_instance_id, "log_path": str(log_path), "lines": []}
 
         all_lines = log_path.read_text(encoding="utf-8", errors="replace").splitlines()
         clamped = max(1, min(lines, 1000))
         return {
-            "instance_id": instance.id,
+            "instance_id": resolved_instance_id,
             "log_path": str(log_path),
             "lines": all_lines[-clamped:],
         }

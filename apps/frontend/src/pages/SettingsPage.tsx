@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
+import { ContextSizeField } from "../components/ContextSizeField";
 import {
   applyUpdate,
   checkForUpdates,
@@ -175,20 +176,14 @@ export function SettingsPage({ settingsData, onUpdated }: SettingsPageProps) {
               </select>
             </div>
 
-            <div>
-              <label htmlFor="context-length" className="block text-sm font-medium text-[#2d323b]">
-                Default Context Length
-              </label>
-              <input
-                id="context-length"
-                type="number"
-                min={256}
-                max={1048576}
-                value={contextLength}
-                onChange={(e) => setContextLength(e.target.value)}
-                className="mt-1 w-full rounded border border-[#d6d2c9] bg-white px-3 py-2 font-mono text-sm text-[#16181d] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#0f766e]"
-              />
-            </div>
+            <ContextSizeField
+              id="context-length"
+              label="Default Context Length"
+              value={contextLength}
+              onChange={setContextLength}
+              min={256}
+              max={1048576}
+            />
 
             <div>
               <label htmlFor="parallel-slots" className="block text-sm font-medium text-[#2d323b]">

@@ -143,29 +143,19 @@ def test_ollama_detect_sync_connect_route_and_disconnect(test_config: ChassisCon
             inst = started.json()["instance"]
             assert inst["status"] == "ready"
 
-            # Create alias and route through unified gateway
-            alias_res = ctrl.post(
-                "/api/v1/aliases",
-                json={
-                    "alias": "ollama-coder",
-                    "model_id": model_id,
-                    "runtime_instance_id": inst["id"],
-                },
-            )
-            assert alias_res.status_code == 201
-
+            # Route through unified chassis-default gateway
             key = ctrl.get("/api/v1/settings/api-key?reveal=true").json()["api_key"]
             chat = gw.post(
                 "/v1/chat/completions",
                 headers={"Authorization": f"Bearer {key}"},
                 json={
-                    "model": "ollama-coder",
+                    "model": "chassis-default",
                     "messages": [{"role": "user", "content": "hi"}],
                     "parallel_tool_calls": True,
                 },
             )
             assert chat.status_code == 200
-            assert chat.json()["model"] == "ollama-coder"
+            assert chat.json()["model"] == "chassis-default"
             assert chat.json()["choices"][0]["message"]["content"] == "ok from ollama"
             assert fake.seen_bodies[0]["model"] == "qwen2.5-coder:7b"
             assert "parallel_tool_calls" not in fake.seen_bodies[0]

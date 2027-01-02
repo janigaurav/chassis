@@ -349,16 +349,16 @@ export function MonitoringPage() {
           <section className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             <article className="rounded border border-[#e2dfd7] bg-white overflow-hidden">
               <div className="px-5 py-3 border-b border-[#e2dfd7]">
-                <h2 className="text-sm font-semibold text-[#16181d]">By Model Alias</h2>
+                <h2 className="text-sm font-semibold text-[#16181d]">By Gateway Model</h2>
               </div>
               {summary.by_alias.length === 0 ? (
-                <p className="p-5 text-sm text-[#5a606b]">No alias traffic recorded yet.</p>
+                <p className="p-5 text-sm text-[#5a606b]">No gateway traffic recorded yet.</p>
               ) : (
                 <div className="overflow-x-auto">
                   <table className="w-full text-left text-xs">
                     <thead className="border-b border-[#e2dfd7] bg-[#faf9f6] text-[#5a606b]">
                       <tr>
-                        <th className="px-4 py-2 font-medium">Alias</th>
+                        <th className="px-4 py-2 font-medium">Model</th>
                         <th className="px-4 py-2 font-medium">Req</th>
                         <th className="px-4 py-2 font-medium">Err</th>
                         <th className="px-4 py-2 font-medium">Avg</th>
@@ -434,7 +434,7 @@ export function MonitoringPage() {
                   <thead className="border-b border-[#e2dfd7] bg-[#faf9f6] text-[#5a606b]">
                     <tr>
                       <th className="px-4 py-2 font-medium">Time</th>
-                      <th className="px-4 py-2 font-medium">Alias</th>
+                      <th className="px-4 py-2 font-medium">Model</th>
                       <th className="px-4 py-2 font-medium">Backend</th>
                       <th className="px-4 py-2 font-medium">Mode</th>
                       <th className="px-4 py-2 font-medium">Status</th>

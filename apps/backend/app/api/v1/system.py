@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 
 from app.api.deps import (
@@ -16,6 +17,7 @@ from app.api.deps import (
 )
 from app.core.config import ChassisConfig
 from app.gateway.base import GatewayMetricsBuffer
+from app.services.log_stream import stream_log_events
 from app.services.runtime_service import RuntimeManager
 from app.services.system_service import (
     get_system_health,
@@ -86,6 +88,27 @@ def read_system_logs(
     lines: int = Query(default=100, ge=1, le=1000),
 ) -> dict[str, Any]:
     return read_control_plane_logs(config.logs_dir, lines=lines)
+
+
+@router.get("/logs/stream")
+def stream_system_logs(
+    request: Request,
+    config: Annotated[ChassisConfig, Depends(get_config)],
+    lines: int = Query(default=150, ge=1, le=1000),
+) -> StreamingResponse:
+    log_path = config.logs_dir / "chassis.log"
+    return StreamingResponse(
+        stream_log_events(
+            request=request,
+            resolve_target=lambda: (None, log_path),
+            lines=lines,
+        ),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache, no-store",
+            "X-Accel-Buffering": "no",
+        },
+    )
 
 
 @router.get("/update")

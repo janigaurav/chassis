@@ -622,6 +622,7 @@ class DownloadManager:
         db: Session,
         job_id: str,
         delete_partial: bool = False,
+        remove: bool = False,
     ) -> dict[str, Any]:
         job = db.get(DownloadJob, job_id)
         if job is None:
@@ -660,8 +661,26 @@ class DownloadManager:
         model = db.get(Model, job.model_id)
         if model is not None and job.status != "completed":
             model.download_status = job.status
+
+        serialized = self._serialize_job(db, job)
+        if remove:
+            model_id = job.model_id
+            db.delete(job)
+            db.flush()
+            if (
+                model is not None
+                and model.provider == "huggingface"
+                and model.download_status != "completed"
+                and (not model.local_path or not Path(model.local_path).is_file())
+            ):
+                other_job = db.execute(
+                    select(DownloadJob).where(DownloadJob.model_id == model_id)
+                ).scalars().first()
+                if other_job is None:
+                    db.delete(model)
+
         db.commit()
-        return self._serialize_job(db, job)
+        return serialized
 
     def _build_download_url(self, repo_id: str, filename: str) -> str:
         quoted = quote(filename, safe="/")

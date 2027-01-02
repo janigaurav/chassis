@@ -105,25 +105,6 @@ const mockRuntimes = {
   ],
 };
 
-const mockAliases = {
-  aliases: [
-    {
-      id: "alias-1",
-      alias: "coding-fast",
-      model_id: "model-1",
-      model_name: "Qwen3-4B-Q4_K_M",
-      runtime_instance_id: null,
-      runtime_type: null,
-      runtime_status: "unloaded",
-      endpoint: null,
-      ready: false,
-      enabled: true,
-      priority: 100,
-      created_at: "2026-12-31T00:00:00Z",
-    },
-  ],
-};
-
 const mockKeyMasked = {
   configured: true,
   prefix: "ch_local_test...",
@@ -156,9 +137,6 @@ describe("App", () => {
       }
       if (url === "/api/v1/runtimes") {
         return new Response(JSON.stringify(mockRuntimes), { status: 200 });
-      }
-      if (url === "/api/v1/aliases" && (!init?.method || init.method === "GET")) {
-        return new Response(JSON.stringify(mockAliases), { status: 200 });
       }
       if (url === "/api/v1/settings/api-key?reveal=false") {
         return new Response(JSON.stringify(mockKeyMasked), { status: 200 });
@@ -202,7 +180,7 @@ describe("App", () => {
     await waitFor(() => {
       expect(screen.getByText("Gateway Endpoint & Local Key")).toBeInTheDocument();
     });
-    expect(screen.getByText("coding-fast")).toBeInTheDocument();
+    expect(screen.getAllByText("chassis-default").length).toBeGreaterThanOrEqual(1);
     fireEvent.click(screen.getByRole("button", { name: "Reveal" }));
     await waitFor(() => {
       expect(screen.getByText("ch_local_revealed_secret")).toBeInTheDocument();
@@ -281,9 +259,6 @@ describe("App", () => {
       if (url === "/api/v1/runtimes") {
         return new Response(JSON.stringify(activeRuntimes), { status: 200 });
       }
-      if (url === "/api/v1/aliases") {
-        return new Response(JSON.stringify(mockAliases), { status: 200 });
-      }
       if (url.startsWith("/api/v1/settings/api-key")) {
         return new Response(JSON.stringify(mockKeyMasked), { status: 200 });
       }
@@ -319,18 +294,42 @@ describe("App", () => {
     expect(screen.getByText("Offline")).toBeInTheDocument();
   });
 
-  it("prefers a ready enabled alias in the OpenCode snippet on Integrations", async () => {
-    const mixedAliases = {
-      aliases: [
-        mockAliases.aliases[0],
+  it("uses active remote runtime context and configures OpenCode for chassis-default", async () => {
+    const remoteRuntimes = {
+      runtimes: [
         {
-          ...mockAliases.aliases[0],
-          id: "alias-2",
-          alias: "colab-qwen",
-          runtime_type: "remote_openai",
-          runtime_status: "ready",
+          ...mockRuntimes.runtimes[0],
+          active_instance: null,
+        },
+        {
+          id: "rt-remote",
+          name: "Colab GPU",
+          type: "remote_openai",
+          version: "remote",
+          build: null,
+          executable_path: null,
           endpoint: "https://example.trycloudflare.com",
-          ready: true,
+          status: "discovered",
+          managed: false,
+          available: true,
+          devices: [],
+          backends: ["remote"],
+          active_instance: {
+            id: "inst-remote",
+            runtime_id: "rt-remote",
+            model_id: "model-1",
+            model_name: "colab-qwen",
+            pid: null,
+            port: null,
+            endpoint: "https://example.trycloudflare.com",
+            status: "ready",
+            config: { remote_model_name: "colab-qwen" },
+            started_at: "2026-12-31T00:00:00Z",
+            last_health_check: null,
+            last_error: null,
+            log_path: null,
+          },
+          recent_instances: [],
         },
       ],
     };
@@ -353,18 +352,7 @@ describe("App", () => {
         return new Response(JSON.stringify({ downloads: [] }), { status: 200 });
       }
       if (url === "/api/v1/runtimes") {
-        return new Response(JSON.stringify(mockRuntimes), { status: 200 });
-      }
-      if (url === "/api/v1/aliases" && (!init?.method || init.method === "GET")) {
-        return new Response(JSON.stringify(mixedAliases), { status: 200 });
-      }
-      if (url === "/api/v1/aliases/alias-1" && init?.method === "PUT") {
-        return new Response(
-          JSON.stringify({
-            alias: { ...mockAliases.aliases[0], fallback_alias: "colab-qwen" },
-          }),
-          { status: 200 },
-        );
+        return new Response(JSON.stringify(remoteRuntimes), { status: 200 });
       }
       if (url === "/api/v1/settings/integrations/opencode" && init?.method === "POST") {
         return new Response(
@@ -372,8 +360,8 @@ describe("App", () => {
             path: "C:\\demo\\opencode.json",
             backup_path: "C:\\demo\\opencode.json.chassis.bak",
             updated_existing: true,
-            alias: "colab-qwen",
-            model: "chassis/colab-qwen",
+            alias: "chassis-default",
+            model: "chassis/chassis-default",
             gateway_url: "http://127.0.0.1:4000/v1",
           }),
           { status: 200 },
@@ -397,28 +385,13 @@ describe("App", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: /^API & Integrations$/i }));
     await waitFor(() => {
-      expect(screen.getByText(/"model": "chassis\/colab-qwen"/)).toBeInTheDocument();
+      expect(screen.getByText(/"model": "chassis\/chassis-default"/)).toBeInTheDocument();
     });
+    expect(screen.getByText("colab-qwen (remote_openai)")).toBeInTheDocument();
     expect(screen.getByText(/"context": 8192/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "OpenCode" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "curl" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Aider" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Continue" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Cline / Roo Code" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Claude Code" })).not.toBeInTheDocument();
     expect(screen.getByText("opencode.json")).toBeInTheDocument();
-
-    const fallbackSelect = screen.getByLabelText("Fallback alias for coding-fast");
-    fireEvent.change(fallbackSelect, { target: { value: "colab-qwen" } });
-    await waitFor(() => {
-      expect(fetchMock).toHaveBeenCalledWith(
-        "/api/v1/aliases/alias-1",
-        expect.objectContaining({
-          method: "PUT",
-          body: JSON.stringify({ fallback_alias: "colab-qwen" }),
-        }),
-      );
-    });
 
     fireEvent.click(screen.getByRole("button", { name: "Configure OpenCode" }));
     await waitFor(() => {
@@ -432,7 +405,7 @@ describe("App", () => {
         method: "POST",
         body: JSON.stringify({
           scope: "global",
-          alias: "colab-qwen",
+          alias: "chassis-default",
           context_limit: 8192,
           output_limit: 2048,
           set_default_model: true,

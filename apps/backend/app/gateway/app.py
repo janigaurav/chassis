@@ -26,11 +26,10 @@ from app.gateway.base import GatewayMetricsBuffer, GatewayRequestRecord, Inferen
 from app.gateway.sanitizer import GatewayRequestError, sanitize_chat_completion_payload
 from app.models.database import create_db_engine, create_session_factory, run_migrations
 from app.services.routing_service import (
+    DEFAULT_GATEWAY_MODEL,
     AliasResolutionError,
-    auto_activate_alias_if_possible,
-    list_aliases,
-    resolve_alias_target,
-    resolve_fallback_target,
+    get_default_gateway_status,
+    resolve_default_target,
 )
 from app.services.runtime_service import RuntimeManager
 from app.services.system_service import check_database_health
@@ -235,13 +234,12 @@ def create_gateway_app(
     @gw.get("/v1/health")
     def v1_health(request: Request, db: Annotated[Session, Depends(get_db)]) -> dict[str, Any]:
         manager: RuntimeManager = request.app.state.runtime_manager
-        aliases = list_aliases(db, manager)
-        ready_count = sum(1 for item in aliases if item["enabled"] and item["ready"])
+        info = get_default_gateway_status(db, manager)
         return {
             "status": "ok",
             "service": "chassis-gateway",
-            "aliases_configured": len(aliases),
-            "aliases_ready": ready_count,
+            "model": DEFAULT_GATEWAY_MODEL,
+            "ready": info["ready"],
         }
 
     @gw.get("/v1/models")
@@ -251,22 +249,21 @@ def create_gateway_app(
             return auth_err
 
         manager: RuntimeManager = request.app.state.runtime_manager
-        aliases = [item for item in list_aliases(db, manager) if item["enabled"]]
+        info = get_default_gateway_status(db, manager)
         now_ts = int(time.time())
         data = [
             {
-                "id": item["alias"],
+                "id": DEFAULT_GATEWAY_MODEL,
                 "object": "model",
                 "created": now_ts,
                 "owned_by": "chassis",
                 "chassis": {
-                    "model_name": item["model_name"],
-                    "runtime_type": item["runtime_type"],
-                    "status": item["runtime_status"],
-                    "ready": item["ready"],
+                    "model_name": info["model_name"],
+                    "runtime_type": info["runtime_type"],
+                    "status": info["runtime_status"],
+                    "ready": info["ready"],
                 },
             }
-            for item in aliases
         ]
         return {"object": "list", "data": data}
 
@@ -369,9 +366,8 @@ def create_gateway_app(
             )
 
         target_backend = "none"
-        fallback_used: str | None = None
         try:
-            target = resolve_alias_target(db, manager, requested_alias.strip())
+            target = resolve_default_target(db, manager, requested_alias.strip())
             target_backend = target.backend_type
             sanitized, _notes = sanitize_chat_completion_payload(
                 payload,
@@ -379,62 +375,9 @@ def create_gateway_app(
                 target_model_name=target.model_name,
             )
         except AliasResolutionError as exc:
-            if exc.status_code == 503:
-                resolved_target: Any = None
-                if resolved_config.gateway.auto_activate_alias:
-                    def _auto_activate_sync() -> Any:
-                        with request.app.state.session_factory() as act_db:
-                            return auto_activate_alias_if_possible(
-                                act_db,
-                                manager,
-                                requested_alias.strip(),
-                            )
-
-                    try:
-                        resolved_target = await asyncio.to_thread(_auto_activate_sync)
-                    except AliasResolutionError:
-                        resolved_target = None
-
-                if resolved_target is not None:
-                    target = resolved_target
-                    target_backend = target.backend_type
-                    try:
-                        sanitized, _notes = sanitize_chat_completion_payload(
-                            payload,
-                            backend_type=target.backend_type,
-                            target_model_name=target.model_name,
-                        )
-                    except GatewayRequestError as g_exc:
-                        record_metric(g_exc.status_code, target_backend, g_exc.code)
-                        return _error_response(
-                            g_exc.status_code, g_exc.message, g_exc.code, request_id
-                        )
-                else:
-                    fb_target = resolve_fallback_target(db, manager, requested_alias.strip())
-                    if fb_target is not None:
-                        target = fb_target
-                        target_backend = target.backend_type
-                        fallback_used = target.alias
-                        try:
-                            sanitized, _notes = sanitize_chat_completion_payload(
-                                payload,
-                                backend_type=target.backend_type,
-                                target_model_name=target.model_name,
-                            )
-                        except GatewayRequestError as g_exc:
-                            record_metric(g_exc.status_code, target_backend, g_exc.code)
-                            return _error_response(
-                                g_exc.status_code, g_exc.message, g_exc.code, request_id
-                            )
-                    else:
-                        record_metric(exc.status_code, target_backend, exc.code)
-                        return _error_response(
-                            exc.status_code, exc.message, exc.code, request_id, "api_error"
-                        )
-            else:
-                record_metric(exc.status_code, target_backend, exc.code)
-                err_type = "invalid_request_error" if exc.status_code == 404 else "api_error"
-                return _error_response(exc.status_code, exc.message, exc.code, request_id, err_type)
+            record_metric(exc.status_code, target_backend, exc.code)
+            err_type = "invalid_request_error" if exc.status_code == 404 else "api_error"
+            return _error_response(exc.status_code, exc.message, exc.code, request_id, err_type)
         except GatewayRequestError as exc:
             record_metric(exc.status_code, target_backend, exc.code)
             return _error_response(exc.status_code, exc.message, exc.code, request_id)
@@ -445,76 +388,36 @@ def create_gateway_app(
         )
 
         def _response_headers() -> dict[str, str]:
-            hdrs = {"X-Request-ID": request_id}
-            if fallback_used:
-                hdrs["X-Chassis-Fallback"] = fallback_used
-            return hdrs
-
-        def _try_switch_to_fallback() -> bool:
-            nonlocal target, sanitized, upstream_url, upstream_headers, fallback_used
-            if fallback_used is not None:
-                return False
-            fb_target = resolve_fallback_target(db, manager, requested_alias.strip())
-            if fb_target is None:
-                return False
-            try:
-                fb_sanitized, _ = sanitize_chat_completion_payload(
-                    payload,
-                    backend_type=fb_target.backend_type,
-                    target_model_name=fb_target.model_name,
-                )
-            except GatewayRequestError:
-                return False
-            logger.warning(
-                "Pre-stream fallback (%s): %s -> %s",
-                request_id,
-                target.alias,
-                fb_target.alias,
-            )
-            target = fb_target
-            sanitized = fb_sanitized
-            upstream_url = f"{target.endpoint}/v1/chat/completions"
-            upstream_headers = (
-                {"Authorization": f"Bearer {target.api_key}"} if target.api_key else None
-            )
-            fallback_used = target.alias
-            return True
+            return {"X-Request-ID": request_id}
 
         if not is_stream:
             metrics.begin_request()
             try:
-                upstream_res = None
-                while True:
-                    try:
-                        async with httpx.AsyncClient(timeout=120.0) as client:
-                            upstream_res = await client.post(
-                                upstream_url,
-                                json=sanitized,
-                                headers=upstream_headers,
-                            )
-                        break
-                    except httpx.TimeoutException:
-                        if _try_switch_to_fallback():
-                            continue
-                        record_metric(504, target.backend_type, "backend_timeout")
-                        return _error_response(
-                            504,
-                            "Inference backend timed out.",
-                            "backend_timeout",
-                            request_id,
-                            error_type="api_error",
+                try:
+                    async with httpx.AsyncClient(timeout=120.0) as client:
+                        upstream_res = await client.post(
+                            upstream_url,
+                            json=sanitized,
+                            headers=upstream_headers,
                         )
-                    except httpx.RequestError:
-                        if _try_switch_to_fallback():
-                            continue
-                        record_metric(503, target.backend_type, "runtime_unavailable")
-                        return _error_response(
-                            503,
-                            "Inference backend is unreachable.",
-                            "runtime_unavailable",
-                            request_id,
-                            error_type="api_error",
-                        )
+                except httpx.TimeoutException:
+                    record_metric(504, target.backend_type, "backend_timeout")
+                    return _error_response(
+                        504,
+                        "Inference backend timed out.",
+                        "backend_timeout",
+                        request_id,
+                        error_type="api_error",
+                    )
+                except httpx.RequestError:
+                    record_metric(503, target.backend_type, "runtime_unavailable")
+                    return _error_response(
+                        503,
+                        "Inference backend is unreachable.",
+                        "runtime_unavailable",
+                        request_id,
+                        error_type="api_error",
+                    )
 
                 if upstream_res.status_code >= 400:
                     record_metric(upstream_res.status_code, target.backend_type, "backend_error")
@@ -563,43 +466,37 @@ def create_gateway_app(
         client: httpx.AsyncClient | None = None
         handoff_to_stream = False
         try:
-            while True:
-                client = httpx.AsyncClient(timeout=httpx.Timeout(180.0, connect=10.0))
-                try:
-                    upstream_cm = client.stream(
-                        "POST",
-                        upstream_url,
-                        json=sanitized,
-                        headers=upstream_headers,
-                    )
-                    upstream_stream = await upstream_cm.__aenter__()
-                    break
-                except httpx.TimeoutException:
-                    await client.aclose()
-                    client = None
-                    if _try_switch_to_fallback():
-                        continue
-                    record_metric(504, target.backend_type, "backend_timeout")
-                    return _error_response(
-                        504,
-                        "Inference backend timed out before streaming.",
-                        "backend_timeout",
-                        request_id,
-                        error_type="api_error",
-                    )
-                except (httpx.RequestError, httpx.InvalidURL):
-                    await client.aclose()
-                    client = None
-                    if _try_switch_to_fallback():
-                        continue
-                    record_metric(503, target.backend_type, "runtime_unavailable")
-                    return _error_response(
-                        503,
-                        "Inference backend is unreachable.",
-                        "runtime_unavailable",
-                        request_id,
-                        error_type="api_error",
-                    )
+            client = httpx.AsyncClient(timeout=httpx.Timeout(180.0, connect=10.0))
+            try:
+                upstream_cm = client.stream(
+                    "POST",
+                    upstream_url,
+                    json=sanitized,
+                    headers=upstream_headers,
+                )
+                upstream_stream = await upstream_cm.__aenter__()
+            except httpx.TimeoutException:
+                await client.aclose()
+                client = None
+                record_metric(504, target.backend_type, "backend_timeout")
+                return _error_response(
+                    504,
+                    "Inference backend timed out before streaming.",
+                    "backend_timeout",
+                    request_id,
+                    error_type="api_error",
+                )
+            except (httpx.RequestError, httpx.InvalidURL):
+                await client.aclose()
+                client = None
+                record_metric(503, target.backend_type, "runtime_unavailable")
+                return _error_response(
+                    503,
+                    "Inference backend is unreachable.",
+                    "runtime_unavailable",
+                    request_id,
+                    error_type="api_error",
+                )
 
             if upstream_stream.status_code >= 400:
                 try:

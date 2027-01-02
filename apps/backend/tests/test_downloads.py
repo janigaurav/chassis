@@ -395,3 +395,13 @@ def test_disk_space_check_and_reconcile_interrupted(test_config: ChassisConfig) 
         job_after = ctrl.get("/api/v1/models/downloads/job-stale").json()["job"]
         assert job_after["status"] == "failed"
         assert job_after["resumable"] is True
+
+        # Removing a failed download entry clears both the job and unfinished model placeholder
+        part = Path(f"{test_config.models_dir / 'stale.gguf'}.part")
+        part.write_bytes(b"GGUF\x03\x00\x00\x00")
+        removed = ctrl.delete("/api/v1/models/downloads/job-stale?delete_partial=true&remove=true")
+        assert removed.status_code == 200
+        assert removed.json()["removed"] is True
+        assert not part.exists()
+        assert ctrl.get("/api/v1/models/downloads/job-stale").status_code == 404
+        assert ctrl.get("/api/v1/models/m-stale").status_code == 404
