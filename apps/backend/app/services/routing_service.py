@@ -19,7 +19,7 @@ from app.services.runtime_service import RuntimeManager
 DEFAULT_GATEWAY_MODEL = "chassis-default"
 
 
-class AliasResolutionError(ChassisError):
+class RoutingError(ChassisError):
     """Raised when the gateway cannot resolve the target model."""
 
     def __init__(
@@ -34,16 +34,13 @@ class AliasResolutionError(ChassisError):
 
 @dataclass
 class ResolvedGatewayTarget:
-    alias: str
+    model: str
     model_id: str
     model_name: str
     backend_type: str
     endpoint: str
     instance_id: str
     api_key: str | None = None
-
-
-ResolvedAliasTarget = ResolvedGatewayTarget
 
 
 def _find_active_ready_instance(
@@ -130,7 +127,7 @@ def resolve_default_target(
 ) -> ResolvedGatewayTarget:
     """Resolve `chassis-default` to the currently active, ready runtime instance."""
     if requested_model != DEFAULT_GATEWAY_MODEL:
-        raise AliasResolutionError(
+        raise RoutingError(
             f"Unknown model '{requested_model}'. Use '{DEFAULT_GATEWAY_MODEL}'.",
             code="unknown_model",
             status_code=404,
@@ -138,7 +135,7 @@ def resolve_default_target(
 
     instance = _find_active_ready_instance(db, runtime_manager)
     if instance is None:
-        raise AliasResolutionError(
+        raise RoutingError(
             "No model is currently loaded. Start a runtime first.",
             code="model_not_loaded",
             status_code=503,
@@ -150,14 +147,14 @@ def resolve_default_target(
         runtime_manager.get_instance_endpoint(db, instance) if runtime is not None else None
     )
     if model is None or runtime is None or endpoint is None:
-        raise AliasResolutionError(
+        raise RoutingError(
             "Active runtime endpoint is unavailable.",
             code="runtime_unavailable",
             status_code=503,
         )
 
     return ResolvedGatewayTarget(
-        alias=DEFAULT_GATEWAY_MODEL,
+        model=DEFAULT_GATEWAY_MODEL,
         model_id=model.id,
         model_name=_resolve_upstream_model_name(model, runtime, instance),
         backend_type=runtime.type,

@@ -27,7 +27,7 @@ from app.gateway.sanitizer import GatewayRequestError, sanitize_chat_completion_
 from app.models.database import create_db_engine, create_session_factory, run_migrations
 from app.services.routing_service import (
     DEFAULT_GATEWAY_MODEL,
-    AliasResolutionError,
+    RoutingError,
     get_default_gateway_status,
     resolve_default_target,
 )
@@ -284,7 +284,7 @@ def create_gateway_app(
         except (ValueError, TypeError):
             return _error_response(400, "Invalid JSON request body.", "invalid_json", request_id)
 
-        requested_alias = payload.get("model") if isinstance(payload, dict) else None
+        requested_model = payload.get("model") if isinstance(payload, dict) else None
         raw_stream = payload.get("stream", False) if isinstance(payload, dict) else False
         if raw_stream is not None and not isinstance(raw_stream, bool):
             return _error_response(
@@ -343,7 +343,7 @@ def create_gateway_app(
                 GatewayRequestRecord(
                     request_id=request_id,
                     timestamp=datetime.now(UTC).isoformat(),
-                    model=str(requested_alias or ""),
+                    model=str(requested_model or ""),
                     backend_type=backend_type,
                     status_code=status_code,
                     duration_ms=elapsed_ms,
@@ -356,7 +356,7 @@ def create_gateway_app(
                 )
             )
 
-        if not isinstance(requested_alias, str) or not requested_alias.strip():
+        if not isinstance(requested_model, str) or not requested_model.strip():
             record_metric(400, "none", "invalid_request")
             return _error_response(
                 400,
@@ -367,14 +367,14 @@ def create_gateway_app(
 
         target_backend = "none"
         try:
-            target = resolve_default_target(db, manager, requested_alias.strip())
+            target = resolve_default_target(db, manager, requested_model.strip())
             target_backend = target.backend_type
             sanitized, _notes = sanitize_chat_completion_payload(
                 payload,
                 backend_type=target.backend_type,
                 target_model_name=target.model_name,
             )
-        except AliasResolutionError as exc:
+        except RoutingError as exc:
             record_metric(exc.status_code, target_backend, exc.code)
             err_type = "invalid_request_error" if exc.status_code == 404 else "api_error"
             return _error_response(exc.status_code, exc.message, exc.code, request_id, err_type)
@@ -446,7 +446,7 @@ def create_gateway_app(
                 c_toks: int | None = None
                 tps: float | None = None
                 if isinstance(body, dict):
-                    body["model"] = requested_alias.strip()
+                    body["model"] = requested_model.strip()
                     elapsed_ms_now = (time.monotonic() - started_mono) * 1000
                     p_toks, c_toks, tps = _extract_usage_and_tps(body, elapsed_ms_now)
                 record_metric(
@@ -586,7 +586,7 @@ def create_gateway_app(
                             if tps is not None:
                                 stream_tps = tps
 
-                            chunk["model"] = requested_alias.strip()
+                            chunk["model"] = requested_model.strip()
                             encoded = json.dumps(chunk, separators=(",", ":"))
                             yield f"data: {encoded}\n\n".encode()
                         else:
