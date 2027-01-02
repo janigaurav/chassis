@@ -1,14 +1,20 @@
 # Chassis
 
-Manage local models (`llama.cpp`, Ollama), cloud GPUs (paid or free), and remote OpenAI-compatible inference providers from your own machine through one OpenAI-compatible gateway. Zero telemetry and no mandatory cloud dependency.
+Local-first control plane and OpenAI-compatible inference gateway for coding agents. Switch seamlessly between local runtimes (`llama.cpp`, Ollama), cloud GPUs, and remote provider APIs from one `127.0.0.1` endpoint — zero telemetry and no mandatory cloud dependency.
 
-Chassis keeps its control plane (`http://127.0.0.1:8787`) and OpenAI-compatible gateway (`http://127.0.0.1:4000/v1`) on your computer so coding agents stay pointed at one local endpoint while you switch between local runtimes, cloud GPU servers, and remote provider APIs. Colab and Kaggle notebook helpers remain optional and user-launched; free GPU availability is not guaranteed, and both platforms restrict persistent hosting on free runtimes.
+**[Quick Start](#quick-start) · [Screenshots](#screenshots) · [Features](#features) · [Benchmarks](#benchmarks) · [Docs](#documentation) · [Roadmap](#roadmap--todo) · [Security](SECURITY.md)**
+
+---
+
+Chassis keeps its web dashboard (`http://127.0.0.1:8787`) and OpenAI-compatible gateway (`http://127.0.0.1:4000/v1`) on your own machine, exposing a single `chassis-default` target so coding agents like OpenCode never need config edits when you swap models or backends.
+
+![Chassis System Overview](docs/images/overview.png)
 
 ## Quick Start
 
 **Prerequisites:** Python 3.12+ (`uv` recommended), Node.js 20+ and npm. Optional: `llama-server` (`llama.cpp`) or Ollama for local inference.
 
-Everything installs inside the repository folder (`.venv/` and `node_modules/`), with nothing installed globally:
+Everything installs locally inside the repository folder (`.venv/` and `node_modules/`), with nothing installed globally:
 
 ```powershell
 # Windows PowerShell
@@ -35,6 +41,16 @@ npm --prefix apps/frontend run build
 uv run --directory apps/backend chassis
 ```
 
+## Screenshots
+
+| **Runtimes (`llama.cpp`, Ollama & Remote)** | **Models & Hugging Face Downloads** |
+|---|---|
+| ![Chassis Runtimes](docs/images/runtimes.png) | ![Chassis Models](docs/images/models.png) |
+
+| **Monitoring & Latency Metrics** | **API & Integrations (OpenCode Setup)** |
+|---|---|
+| ![Chassis Monitoring](docs/images/monitoring.png) | ![Chassis API and Integrations](docs/images/integrations.png) |
+
 ## Features
 
 - **Unified OpenAI gateway (`:4000/v1`):** Single `chassis-default` gateway model that routes directly to your active `ready` runtime (`llama.cpp`, Ollama, or remote endpoint), with SSE streaming, payload sanitization, and rotatable local API keys (`ch_local_*`).
@@ -44,6 +60,18 @@ uv run --directory apps/backend chassis
 - **Remote OpenAI-compatible providers and notebook helpers:** Connect any OpenAI-compatible HTTP(S) endpoint (paid or free cloud GPU servers, provider APIs, or the Hugging Face Router preset) with server-side Bearer key injection, or generate an experimental Google Colab or Kaggle `.ipynb` notebook.
 - **Local dashboard:** `Overview`, `Models`, `Runtimes` (with collapsible local hardware details), `API & Integrations` (one-click `opencode.json` setup and `curl`), `Monitoring` (TTFT, `tok/s`, latency chart, error rate, toggleable host stats), `Settings` (manual check and backup-safe self-update), and `Logs` (real-time SSE streaming).
 - **Privacy defaults:** Localhost-only binding, zero telemetry, redacted logs, and in-memory request metrics that don't store prompts or completions.
+
+## Benchmarks
+
+Measured live through the Chassis gateway against a Google Colab **Tesla T4** (16 GB VRAM) running `Qwen3.5-4B` (`Q4_K_M`, 16k context, CUDA, `q8_0` KV cache via Cloudflare Quick Tunnel — see [Free Colab & Kaggle GPU Guide](docs/colab-gpu.md)):
+
+| Metric | Measured Result | Notes |
+|---|---|---|
+| **Warm Output Speed** | **47 – 56 tok/s** | Live gateway SSE stream through Cloudflare tunnel (~61 tok/s upstream reference) |
+| **Time to First Token (TTFT)** | **~1.2 s** | Over public Quick Tunnel from local agent |
+| **Gateway Proxy Overhead** | **~1.3%** | Measured streaming overhead in Chassis `:4000/v1` proxy |
+
+> **Note:** Colab and Kaggle notebook helpers are experimental and user-launched; free GPU availability is not guaranteed, and both platforms restrict persistent hosting on free runtimes.
 
 ## Documentation
 
