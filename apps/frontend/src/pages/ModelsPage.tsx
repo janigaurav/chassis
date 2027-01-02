@@ -28,11 +28,14 @@ interface ModelsPageProps {
 }
 
 const ACTIVE_JOB_STATUSES = new Set(["queued", "downloading"]);
-const DOWNLOAD_TOAST_DURATION_MS = 10_000;
+const TOAST_DURATION_MS = 10_000;
+const MAX_VISIBLE_TOASTS = 4;
 
-interface DownloadToastItem {
+interface ModelToastItem {
   id: string;
-  label: string;
+  title: string;
+  detail: string;
+  variant: "success" | "error";
 }
 
 function isWindowActive(): boolean {
@@ -73,24 +76,21 @@ export function ModelsPage({
   const [busy, setBusy] = useState(false);
   const [removingId, setRemovingId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
-  const [statusMessage, setStatusMessage] = useState<string | null>(null);
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const [hfQuery, setHfQuery] = useState("");
   const [hfToken, setHfToken] = useState("");
   const [hfSearching, setHfSearching] = useState(false);
   const [hfResults, setHfResults] = useState<HfModelSearchItem[]>([]);
   const [hfSearched, setHfSearched] = useState(false);
+  const [hfSearchFailed, setHfSearchFailed] = useState(false);
   const [expandedRepo, setExpandedRepo] = useState<string | null>(null);
   const [repoFilesMap, setRepoFilesMap] = useState<Record<string, HfRepoFilesResponse>>({});
   const [repoLoading, setRepoLoading] = useState<string | null>(null);
   const [downloadingKey, setDownloadingKey] = useState<string | null>(null);
-  const [hfMessage, setHfMessage] = useState<string | null>(null);
-  const [hfError, setHfError] = useState<string | null>(null);
 
   const [downloads, setDownloads] = useState<DownloadJobItem[]>([]);
   const [jobActionId, setJobActionId] = useState<string | null>(null);
-  const [downloadToasts, setDownloadToasts] = useState<DownloadToastItem[]>([]);
+  const [toasts, setToasts] = useState<ModelToastItem[]>([]);
   const [windowActive, setWindowActive] = useState<boolean>(() => isWindowActive());
   const prevActiveIdsRef = useRef<Set<string>>(new Set());
   const toastRemainingRef = useRef<Map<string, number>>(new Map());
@@ -121,23 +121,23 @@ export function ModelsPage({
     };
   }, []);
 
-  const toastIdsKey = downloadToasts.map((t) => t.id).join(",");
+  const toastIdsKey = toasts.map((t) => t.id).join(",");
 
   useEffect(() => {
-    if (!windowActive || downloadToasts.length === 0) {
+    if (!windowActive || toasts.length === 0) {
       return;
     }
 
-    let minRemaining = DOWNLOAD_TOAST_DURATION_MS;
-    for (const toast of downloadToasts) {
-      const rem = toastRemainingRef.current.get(toast.id) ?? DOWNLOAD_TOAST_DURATION_MS;
+    let minRemaining = TOAST_DURATION_MS;
+    for (const toast of toasts) {
+      const rem = toastRemainingRef.current.get(toast.id) ?? TOAST_DURATION_MS;
       if (rem < minRemaining) {
         minRemaining = rem;
       }
     }
 
     if (minRemaining <= 0) {
-      setDownloadToasts((prev) =>
+      setToasts((prev) =>
         prev.filter((t) => (toastRemainingRef.current.get(t.id) ?? 0) > 0),
       );
       return;
@@ -147,8 +147,8 @@ export function ModelsPage({
     const timer = window.setTimeout(() => {
       const elapsed = Math.max(0, Date.now() - startedAt);
       const expiredIds = new Set<string>();
-      for (const toast of downloadToasts) {
-        const current = toastRemainingRef.current.get(toast.id) ?? DOWNLOAD_TOAST_DURATION_MS;
+      for (const toast of toasts) {
+        const current = toastRemainingRef.current.get(toast.id) ?? TOAST_DURATION_MS;
         const nextRemaining = current - elapsed;
         if (nextRemaining <= 15) {
           toastRemainingRef.current.delete(toast.id);
@@ -158,14 +158,14 @@ export function ModelsPage({
         }
       }
       if (expiredIds.size > 0) {
-        setDownloadToasts((prev) => prev.filter((t) => !expiredIds.has(t.id)));
+        setToasts((prev) => prev.filter((t) => !expiredIds.has(t.id)));
       }
     }, minRemaining);
 
     return () => {
       window.clearTimeout(timer);
       const elapsed = Math.max(0, Date.now() - startedAt);
-      for (const toast of downloadToasts) {
+      for (const toast of toasts) {
         const current = toastRemainingRef.current.get(toast.id);
         if (current !== undefined) {
           toastRemainingRef.current.set(toast.id, Math.max(0, current - elapsed));
@@ -174,17 +174,24 @@ export function ModelsPage({
     };
   }, [windowActive, toastIdsKey]);
 
-  function pushDownloadToast(job: DownloadJobItem) {
-    const label = job.filename ?? job.model_name;
-    toastRemainingRef.current.set(job.id, DOWNLOAD_TOAST_DURATION_MS);
-    setDownloadToasts((prev) =>
-      prev.some((item) => item.id === job.id) ? prev : [...prev, { id: job.id, label }],
-    );
-  }
+  const pushToast = useCallback((toast: ModelToastItem) => {
+    toastRemainingRef.current.set(toast.id, TOAST_DURATION_MS);
+    setToasts((prev) => {
+      const next = [...prev.filter((item) => item.id !== toast.id), toast];
+      if (next.length > MAX_VISIBLE_TOASTS) {
+        const evicted = next.slice(0, next.length - MAX_VISIBLE_TOASTS);
+        for (const item of evicted) {
+          toastRemainingRef.current.delete(item.id);
+        }
+        return next.slice(-MAX_VISIBLE_TOASTS);
+      }
+      return next;
+    });
+  }, []);
 
-  function dismissDownloadToast(toastId: string) {
+  function dismissToast(toastId: string) {
     toastRemainingRef.current.delete(toastId);
-    setDownloadToasts((prev) => prev.filter((item) => item.id !== toastId));
+    setToasts((prev) => prev.filter((item) => item.id !== toastId));
   }
 
   const loadDownloads = useCallback(async () => {
@@ -199,17 +206,34 @@ export function ModelsPage({
       const finishedJobs = nextJobs.filter(
         (j) => prevActiveIdsRef.current.has(j.id) && j.status === "completed",
       );
+      const failedJobs = nextJobs.filter(
+        (j) => prevActiveIdsRef.current.has(j.id) && j.status === "failed",
+      );
       prevActiveIdsRef.current = nextActive;
+      for (const finished of finishedJobs) {
+        pushToast({
+          id: finished.id,
+          title: "Download complete",
+          detail: finished.filename ?? finished.model_name,
+          variant: "success",
+        });
+      }
+      for (const failed of failedJobs) {
+        const label = failed.filename ?? failed.model_name;
+        pushToast({
+          id: `${failed.id}-failed`,
+          title: "Download failed",
+          detail: failed.error ? `${label}: ${failed.error}` : label,
+          variant: "error",
+        });
+      }
       if (finishedJobs.length > 0) {
-        for (const finished of finishedJobs) {
-          pushDownloadToast(finished);
-        }
         onRefresh();
       }
     } catch {
       // Keep local view usable when download polling briefly fails.
     }
-  }, [onRefresh]);
+  }, [onRefresh, pushToast]);
 
   useEffect(() => {
     void loadDownloads();
@@ -229,8 +253,6 @@ export function ModelsPage({
 
   async function handleImport(event: FormEvent) {
     event.preventDefault();
-    setStatusMessage(null);
-    setErrorMessage(null);
 
     const targetPath = importPath.trim() || defaultModelsDir || undefined;
     setBusy(true);
@@ -239,10 +261,20 @@ export function ModelsPage({
       const presetNote = res.presets
         ? ` and matched ${res.presets.models_matched} models from models.ini (${res.presets.presets_imported} presets)`
         : "";
-      setStatusMessage(`Imported ${res.imported_count} GGUF model(s)${presetNote}.`);
+      pushToast({
+        id: `import-ok-${Date.now()}`,
+        title: "Import complete",
+        detail: `Imported ${res.imported_count} GGUF model(s)${presetNote}.`,
+        variant: "success",
+      });
       onRefresh();
     } catch (err) {
-      setErrorMessage(err instanceof Error ? err.message : "Failed to import models.");
+      pushToast({
+        id: `import-err-${Date.now()}`,
+        title: "Import failed",
+        detail: err instanceof Error ? err.message : "Failed to import models.",
+        variant: "error",
+      });
     } finally {
       setBusy(false);
     }
@@ -250,40 +282,54 @@ export function ModelsPage({
 
   async function handleImportPresets(event: FormEvent) {
     event.preventDefault();
-    setStatusMessage(null);
-    setErrorMessage(null);
     setBusy(true);
     try {
       const res = await importPresets(presetsPath.trim() || undefined);
-      setStatusMessage(
-        `Loaded ${res.presets_imported} presets from models.ini (matched ${res.models_matched} models).`,
-      );
+      pushToast({
+        id: `presets-ok-${Date.now()}`,
+        title: "Presets synced",
+        detail: `Loaded ${res.presets_imported} presets from models.ini (matched ${res.models_matched} models).`,
+        variant: "success",
+      });
       onRefresh();
     } catch (err) {
-      setErrorMessage(err instanceof Error ? err.message : "Failed to import models.ini.");
+      pushToast({
+        id: `presets-err-${Date.now()}`,
+        title: "Preset sync failed",
+        detail: err instanceof Error ? err.message : "Failed to import models.ini.",
+        variant: "error",
+      });
     } finally {
       setBusy(false);
     }
   }
 
-  async function handleRemove(modelId: string, deleteFile = false) {
-    setStatusMessage(null);
-    setErrorMessage(null);
+  async function handleRemove(modelId: string, modelName: string, deleteFile = false) {
     setRemovingId(modelId);
     try {
       await deleteModel(modelId, deleteFile);
       setConfirmDeleteId((cur) => (cur === modelId ? null : cur));
-      setStatusMessage(
-        deleteFile
+      pushToast({
+        id: `model-removed-${modelId}-${Date.now()}`,
+        title: deleteFile ? `Deletion complete (${modelName})` : `Model removed (${modelName})`,
+        detail: deleteFile
           ? "Model and file deleted from disk."
           : "Model removed from registry (file on disk kept intact).",
-      );
+        variant: "success",
+      });
       onRefresh();
       if (deleteFile) {
         await loadDownloads();
       }
     } catch (err) {
-      setErrorMessage(err instanceof Error ? err.message : "Failed to remove model.");
+      const message = err instanceof Error ? err.message : "Failed to remove model.";
+      setConfirmDeleteId((cur) => (cur === modelId ? null : cur));
+      pushToast({
+        id: `model-remove-error-${modelId}`,
+        title: `Deletion failed (${modelName})`,
+        detail: message,
+        variant: "error",
+      });
     } finally {
       setRemovingId(null);
     }
@@ -291,21 +337,32 @@ export function ModelsPage({
 
   async function handleHfSearch(event: FormEvent) {
     event.preventDefault();
-    setHfMessage(null);
-    setHfError(null);
     const query = hfQuery.trim();
     if (!query) {
-      setHfError("Enter a model name or repository query.");
+      setHfSearchFailed(true);
+      pushToast({
+        id: "hf-search-empty",
+        title: "Search failed",
+        detail: "Enter a model name or repository query.",
+        variant: "error",
+      });
       return;
     }
     setHfSearching(true);
     setHfSearched(true);
+    setHfSearchFailed(false);
     setExpandedRepo(null);
     try {
       const res = await searchHfModels(query, 12, hfToken);
       setHfResults(res.results);
     } catch (err) {
-      setHfError(err instanceof Error ? err.message : "Hugging Face search failed.");
+      setHfSearchFailed(true);
+      pushToast({
+        id: `hf-search-err-${Date.now()}`,
+        title: "Search failed",
+        detail: err instanceof Error ? err.message : "Hugging Face search failed.",
+        variant: "error",
+      });
     } finally {
       setHfSearching(false);
     }
@@ -321,7 +378,6 @@ export function ModelsPage({
     if (repoFilesMap[cacheKey]) {
       return;
     }
-    setHfError(null);
     setRepoLoading(repoId);
     try {
       const res = await fetchHfRepoFiles(repoId, hfToken);
@@ -331,7 +387,12 @@ export function ModelsPage({
         [cacheKey]: res,
       }));
     } catch (err) {
-      setHfError(err instanceof Error ? err.message : "Failed to load repository files.");
+      pushToast({
+        id: `hf-files-err-${repoId}-${Date.now()}`,
+        title: "Failed to load files",
+        detail: err instanceof Error ? err.message : "Failed to load repository files.",
+        variant: "error",
+      });
       setExpandedRepo(null);
     } finally {
       setRepoLoading(null);
@@ -344,8 +405,6 @@ export function ModelsPage({
     sizeBytes: number | null,
     license: string | null,
   ) {
-    setHfMessage(null);
-    setHfError(null);
     const key = `${repoId}:${filename}`;
     setDownloadingKey(key);
     try {
@@ -357,53 +416,86 @@ export function ModelsPage({
         hf_token: hfToken,
       });
       if (res.already_exists) {
-        setHfMessage(`${filename} is already downloaded and registered.`);
+        pushToast({
+          id: `dl-exists-${key}-${Date.now()}`,
+          title: "Already downloaded",
+          detail: `${filename} is already downloaded and registered.`,
+          variant: "success",
+        });
         onRefresh();
       } else {
-        setHfMessage(`Started download for ${filename}.`);
+        pushToast({
+          id: `dl-start-${key}-${Date.now()}`,
+          title: "Download started",
+          detail: `Started download for ${filename}.`,
+          variant: "success",
+        });
       }
       await loadDownloads();
     } catch (err) {
-      setHfError(err instanceof Error ? err.message : "Failed to start download.");
+      pushToast({
+        id: `dl-start-err-${key}-${Date.now()}`,
+        title: "Download failed",
+        detail: err instanceof Error ? err.message : "Failed to start download.",
+        variant: "error",
+      });
     } finally {
       setDownloadingKey(null);
     }
   }
 
   async function handleResume(jobId: string) {
-    setHfMessage(null);
-    setHfError(null);
     setJobActionId(jobId);
     try {
       await resumeModelDownload(jobId, hfToken);
-      setHfMessage("Resumed download.");
+      pushToast({
+        id: `dl-resume-${jobId}-${Date.now()}`,
+        title: "Download resumed",
+        detail: "Resumed download.",
+        variant: "success",
+      });
       await loadDownloads();
     } catch (err) {
-      setHfError(err instanceof Error ? err.message : "Failed to resume download.");
+      pushToast({
+        id: `dl-resume-err-${jobId}-${Date.now()}`,
+        title: "Resume failed",
+        detail: err instanceof Error ? err.message : "Failed to resume download.",
+        variant: "error",
+      });
     } finally {
       setJobActionId(null);
     }
   }
 
   async function handleCancel(jobId: string, deletePartial = false, remove = false) {
-    setHfMessage(null);
-    setHfError(null);
     setJobActionId(jobId);
     try {
       await cancelModelDownload(jobId, deletePartial, remove);
-      setHfMessage(
-        remove
+      pushToast({
+        id: `dl-cancel-${jobId}-${Date.now()}`,
+        title: remove
+          ? "Download removed"
+          : deletePartial
+            ? "Download discarded"
+            : "Download paused",
+        detail: remove
           ? "Removed download entry."
           : deletePartial
             ? "Download cancelled and partial file removed."
             : "Download paused.",
-      );
+        variant: "success",
+      });
       await loadDownloads();
       if (remove) {
         onRefresh();
       }
     } catch (err) {
-      setHfError(err instanceof Error ? err.message : "Failed to cancel download.");
+      pushToast({
+        id: `dl-cancel-err-${jobId}-${Date.now()}`,
+        title: "Download update failed",
+        detail: err instanceof Error ? err.message : "Failed to cancel download.",
+        variant: "error",
+      });
     } finally {
       setJobActionId(null);
     }
@@ -413,31 +505,48 @@ export function ModelsPage({
 
   return (
     <div className="space-y-6">
-      {downloadToasts.length > 0 ? (
+      {toasts.length > 0 ? (
         <div
           aria-live="polite"
           className="pointer-events-none fixed top-4 left-4 right-4 sm:left-auto sm:w-96 z-50 flex flex-col gap-2"
         >
-          {downloadToasts.map((toast) => (
-            <div
-              key={toast.id}
-              role="status"
-              className="pointer-events-auto flex items-start justify-between gap-3 rounded border border-[#b9dfd6] bg-[#eef7f5] px-4 py-3 text-sm text-[#0f766e] shadow-md"
-            >
-              <div className="min-w-0">
-                <p className="font-medium">Download complete</p>
-                <p className="mt-0.5 font-mono text-xs break-all text-[#2d4a44]">{toast.label}</p>
-              </div>
-              <button
-                type="button"
-                aria-label={`Dismiss download toast ${toast.label}`}
-                onClick={() => dismissDownloadToast(toast.id)}
-                className="rounded border border-[#b9dfd6] bg-white px-2 py-1 text-xs font-medium text-[#0f766e] hover:bg-[#dfeeea] shrink-0 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#0f766e]"
+          {toasts.map((toast) => {
+            const isError = toast.variant === "error";
+            return (
+              <div
+                key={toast.id}
+                role={isError ? "alert" : "status"}
+                className={
+                  isError
+                    ? "pointer-events-auto flex items-start justify-between gap-3 rounded border border-[#f1b4ae] border-l-4 border-l-[#c83228] bg-[#fff1f0] px-4 py-3 text-sm text-[#8c1d18] shadow-md"
+                    : "pointer-events-auto flex items-start justify-between gap-3 rounded border border-[#b9dfd6] border-l-4 border-l-[#0f766e] bg-[#eef7f5] px-4 py-3 text-sm text-[#0f766e] shadow-md"
+                }
               >
-                Dismiss
-              </button>
-            </div>
-          ))}
+                <div className="min-w-0">
+                  <p className="font-medium">{toast.title}</p>
+                  <p
+                    className={`mt-0.5 text-xs break-words ${
+                      isError ? "text-[#731c17]" : "font-mono break-all text-[#2d4a44]"
+                    }`}
+                  >
+                    {toast.detail}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  aria-label={`Dismiss notification ${toast.detail}`}
+                  onClick={() => dismissToast(toast.id)}
+                  className={
+                    isError
+                      ? "rounded border border-[#f1b4ae] bg-white px-2 py-1 text-xs font-medium text-[#8c1d18] hover:bg-[#ffe4e1] shrink-0 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#c83228]"
+                      : "rounded border border-[#b9dfd6] bg-white px-2 py-1 text-xs font-medium text-[#0f766e] hover:bg-[#dfeeea] shrink-0 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#0f766e]"
+                  }
+                >
+                  Dismiss
+                </button>
+              </div>
+            );
+          })}
         </div>
       ) : null}
       <header className="border-b border-[#e2dfd7] pb-4">
@@ -525,17 +634,6 @@ export function ModelsPage({
             Sync models.ini
           </button>
         </form>
-
-        {statusMessage ? (
-          <p className="text-sm text-[#0f766e]" role="status">
-            {statusMessage}
-          </p>
-        ) : null}
-        {errorMessage ? (
-          <p className="text-sm text-[#9f2d20]" role="alert">
-            {errorMessage}
-          </p>
-        ) : null}
       </div>
 
       <section className="rounded border border-[#e2dfd7] bg-white p-5 space-y-4">
@@ -586,18 +684,7 @@ export function ModelsPage({
           </div>
         </details>
 
-        {hfMessage ? (
-          <p className="text-sm text-[#0f766e]" role="status">
-            {hfMessage}
-          </p>
-        ) : null}
-        {hfError ? (
-          <p className="text-sm text-[#9f2d20]" role="alert">
-            {hfError}
-          </p>
-        ) : null}
-
-        {hfSearched && hfResults.length === 0 && !hfSearching && !hfError ? (
+        {hfSearched && hfResults.length === 0 && !hfSearching && !hfSearchFailed ? (
           <p className="text-sm text-[#5a606b]">No GGUF repositories matched that search.</p>
         ) : null}
 
@@ -924,7 +1011,7 @@ export function ModelsPage({
                           type="button"
                           disabled={removingId === model.id}
                           aria-label={`Confirm delete file ${model.name}`}
-                          onClick={() => void handleRemove(model.id, true)}
+                          onClick={() => void handleRemove(model.id, model.name, true)}
                           className="rounded border border-[#9f2d20] bg-[#9f2d20] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#822419] disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#9f2d20]"
                         >
                           {removingId === model.id ? "Deleting..." : "Confirm delete"}
@@ -956,7 +1043,7 @@ export function ModelsPage({
                         type="button"
                         disabled={removingId === model.id}
                         aria-label={`Remove ${model.name}`}
-                        onClick={() => void handleRemove(model.id, false)}
+                        onClick={() => void handleRemove(model.id, model.name, false)}
                         className="rounded border border-[#d6d2c9] bg-white px-3 py-1.5 text-xs font-medium text-[#5a606b] hover:bg-[#f2f0ea] disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#0f766e]"
                       >
                         {removingId === model.id ? "Removing..." : "Remove"}
