@@ -18,7 +18,7 @@ def test_metrics_buffer_summary_aggregates_accurately() -> None:
         GatewayRequestRecord(
             request_id="req_1",
             timestamp="2026-12-31T10:00:00Z",
-            alias="colab-qwen",
+            model="colab-qwen",
             backend_type="remote_openai",
             status_code=200,
             duration_ms=1000.0,
@@ -33,7 +33,7 @@ def test_metrics_buffer_summary_aggregates_accurately() -> None:
         GatewayRequestRecord(
             request_id="req_2",
             timestamp="2026-12-31T10:01:00Z",
-            alias="colab-qwen",
+            model="colab-qwen",
             backend_type="remote_openai",
             status_code=200,
             duration_ms=3000.0,
@@ -48,7 +48,7 @@ def test_metrics_buffer_summary_aggregates_accurately() -> None:
         GatewayRequestRecord(
             request_id="req_3",
             timestamp="2026-12-31T10:02:00Z",
-            alias="local-fast",
+            model="local-fast",
             backend_type="llama.cpp",
             status_code=503,
             duration_ms=100.0,
@@ -60,7 +60,7 @@ def test_metrics_buffer_summary_aggregates_accurately() -> None:
         GatewayRequestRecord(
             request_id="req_4",
             timestamp="2026-12-31T10:03:00Z",
-            alias="colab-qwen",
+            model="colab-qwen",
             backend_type="remote_openai",
             status_code=499,
             duration_ms=5000.0,
@@ -82,8 +82,8 @@ def test_metrics_buffer_summary_aggregates_accurately() -> None:
     assert summary["avg_tokens_per_second"] == 45.0
     assert summary["total_prompt_tokens"] == 300
     assert summary["total_completion_tokens"] == 170
-    assert summary["by_alias"][0]["alias"] == "colab-qwen"
-    assert summary["by_alias"][0]["requests"] == 3
+    assert summary["by_model"][0]["model"] == "colab-qwen"
+    assert summary["by_model"][0]["requests"] == 3
     assert summary["by_backend"][0]["backend_type"] == "remote_openai"
 
 
@@ -94,7 +94,7 @@ def test_system_metrics_endpoint_returns_aggregates_and_host(test_config: Chassi
             GatewayRequestRecord(
                 request_id="req_api_1",
                 timestamp="2026-12-31T12:00:00Z",
-                alias="coding-fast",
+                model="coding-fast",
                 backend_type="llama.cpp",
                 status_code=200,
                 duration_ms=800.0,

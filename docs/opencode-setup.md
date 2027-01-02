@@ -9,10 +9,9 @@ Chassis exposes a single OpenAI-compatible gateway at `http://127.0.0.1:4000/v1`
    uv run --directory apps/backend chassis
    ```
 2. Open the dashboard at `http://127.0.0.1:8787`.
-3. In **Runtimes**, start a local `llama.cpp` model, connect an Ollama model, or connect a remote OpenAI-compatible endpoint.
-4. In **API & Integrations**, create a model alias (or pick an existing one) and click **Activate** until it shows `ready`.
-5. In **API & Integrations -> Coding Agent Configuration**, click **Configure OpenCode** for one-click setup. Chassis writes `~/.config/opencode/opencode.json` (or a chosen project folder), inserts your real local API key automatically, and saves a `.chassis.bak` backup when updating an existing file.
-6. If you prefer manual setup, click **Reveal** on **Local API Key** and save the JSON snippet as `opencode.json`:
+3. In **Runtimes**, start a local `llama.cpp` model, connect an Ollama model, or connect a remote OpenAI-compatible endpoint until its status shows `ready` (which automatically targets `chassis-default`).
+4. In **API & Integrations -> Coding Agent Configuration**, click **Configure OpenCode** for one-click setup. Chassis writes `~/.config/opencode/opencode.json` (or a chosen project folder), inserts your real local API key automatically, and saves a `.chassis.bak` backup when updating an existing file.
+5. If you prefer manual setup, click **Reveal** on **Local API Key** and save the JSON snippet as `opencode.json`:
 
 ```json
 {
@@ -36,13 +35,13 @@ Chassis exposes a single OpenAI-compatible gateway at `http://127.0.0.1:4000/v1`
 }
 ```
 
-7. Run OpenCode in that directory:
+6. Run OpenCode in that directory:
    ```bash
    opencode
    ```
    Or run a single headless task:
    ```bash
-   opencode run --model chassis/<alias> --title test "your prompt"
+   opencode run --model chassis/chassis-default --title test "your prompt"
    ```
 
 ## Common Gotchas
@@ -54,10 +53,10 @@ Chassis exposes a single OpenAI-compatible gateway at `http://127.0.0.1:4000/v1`
 
 ## Testing with curl
 
-Replace `<YOUR_LOCAL_API_KEY>` and `<alias>` (use `curl.exe` in Windows PowerShell):
+Replace `<YOUR_LOCAL_API_KEY>` (use `curl.exe` in Windows PowerShell):
 
 ```bash
-curl -sS http://127.0.0.1:4000/v1/chat/completions -H "Content-Type: application/json" -H "Authorization: Bearer <YOUR_LOCAL_API_KEY>" -d '{"model":"<alias>","messages":[{"role":"user","content":"Write a Python add(a, b) function."}],"stream":true}'
+curl -sS http://127.0.0.1:4000/v1/chat/completions -H "Content-Type: application/json" -H "Authorization: Bearer <YOUR_LOCAL_API_KEY>" -d '{"model":"chassis-default","messages":[{"role":"user","content":"Write a Python add(a, b) function."}],"stream":true}'
 ```
 
 ## Using Ollama Through Chassis
@@ -65,15 +64,11 @@ curl -sS http://127.0.0.1:4000/v1/chat/completions -H "Content-Type: application
 1. Start Ollama locally (`ollama serve`) and pull a model (for example `ollama pull qwen2.5-coder:7b`).
 2. In **Runtimes -> Ollama (Local Server)**, click **Sync Ollama models**.
 3. Pick the model and click **Connect Ollama**. Chassis connects to `http://127.0.0.1:11434` without starting or stopping your Ollama process.
-4. Create and activate an alias in **API & Integrations**. OpenCode keeps using `http://127.0.0.1:4000/v1`.
+4. Check **API & Integrations -> Gateway Model Target** to confirm `chassis-default` is `ready`. OpenCode keeps using `http://127.0.0.1:4000/v1`.
 
 ## Using Hugging Face Inference Router
 
 1. In **Runtimes -> Remote OpenAI Endpoints**, click the **Hugging Face Router** preset (prefills `https://router.huggingface.co/v1`).
 2. Paste a fine-grained Hugging Face token with **Inference Providers** permission and save. Free HF accounts get $0/month in router credits (`HTTP 402`), so you need prepaid credits, HF PRO, or a third-party provider key (BYOK) attached in Hugging Face.
 3. Connect any registered model and set **Remote model ID** to a router model such as `Qwen/Qwen2.5-Coder-7B-Instruct`.
-4. Bind an alias and use `chassis/<alias>` in OpenCode.
-
-## Pre-Stream Fallback Aliases
-
-In **API & Integrations**, each alias has an optional **Fallback alias** dropdown. If the primary alias is unloaded, unreachable, or times out before the first response byte, Chassis routes once to the fallback alias and sets the `X-Chassis-Fallback` response header while keeping the requested alias name in `"model"`. Fallback never runs mid-stream.
+4. Confirm `chassis-default` points to the active remote runtime in **API & Integrations** and use `chassis/chassis-default` in OpenCode.

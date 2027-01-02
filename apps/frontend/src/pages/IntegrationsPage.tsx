@@ -116,7 +116,6 @@ export function IntegrationsPage({
       const res = await configureOpenCode({
         scope: ocScope,
         project_dir: ocScope === "project" ? ocProjectDir.trim() : undefined,
-        alias: GATEWAY_MODEL,
         context_limit: contextLimit,
         output_limit: outputLimit,
         set_default_model: ocSetDefault,

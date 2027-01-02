@@ -238,7 +238,7 @@ export interface ApiKeyInfo {
 export interface GatewayRequestItem {
   request_id: string;
   timestamp: string;
-  alias: string;
+  model: string;
   backend_type: string;
   status_code: number;
   duration_ms: number;
@@ -250,8 +250,8 @@ export interface GatewayRequestItem {
   tokens_per_second?: number | null;
 }
 
-export interface AliasMetricsSummary {
-  alias: string;
+export interface ModelMetricsSummary {
+  model: string;
   requests: number;
   errors: number;
   avg_duration_ms: number | null;
@@ -285,7 +285,7 @@ export interface SystemMetrics {
     avg_tokens_per_second: number | null;
     total_prompt_tokens: number;
     total_completion_tokens: number;
-    by_alias: AliasMetricsSummary[];
+    by_model: ModelMetricsSummary[];
     by_backend: BackendMetricsSummary[];
   };
   requests: GatewayRequestItem[];

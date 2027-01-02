@@ -126,7 +126,6 @@ def read_api_key(
 class ConfigureOpenCodeRequest(BaseModel):
     scope: Literal["global", "project"] = "global"
     project_dir: str | None = Field(default=None, max_length=1024)
-    alias: str = Field(default="chassis-default", min_length=1, max_length=128)
     context_limit: int = Field(default=8192, ge=256, le=1048576)
     output_limit: int = Field(default=2048, ge=64, le=131072)
     set_default_model: bool = True
@@ -156,12 +155,7 @@ def configure_opencode_endpoint(
     config: Annotated[ChassisConfig, Depends(get_config)],
     db: Annotated[Session, Depends(get_db)],
 ) -> dict[str, Any]:
-    alias = payload.alias.strip()
-    if not alias:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Alias name cannot be empty.",
-        )
+    model_id = "chassis-default"
 
     api_key = reveal_local_api_key(db, config)
     if not api_key:
@@ -213,8 +207,8 @@ def configure_opencode_endpoint(
     models_map: dict[str, Any] = {}
     if isinstance(existing_chassis, dict) and isinstance(existing_chassis.get("models"), dict):
         models_map = dict(existing_chassis["models"])
-    models_map[alias] = {
-        "name": alias,
+    models_map[model_id] = {
+        "name": model_id,
         "limit": {
             "context": payload.context_limit,
             "output": payload.output_limit,
@@ -230,7 +224,7 @@ def configure_opencode_endpoint(
         "models": models_map,
     }
     if payload.set_default_model:
-        data["model"] = f"chassis/{alias}"
+        data["model"] = f"chassis/{model_id}"
 
     target.parent.mkdir(parents=True, exist_ok=True)
     tmp_path = target.with_suffix(".json.tmp")
@@ -243,8 +237,7 @@ def configure_opencode_endpoint(
         "path": str(target),
         "backup_path": str(backup_path) if backup_path else None,
         "updated_existing": updated_existing,
-        "alias": alias,
-        "model": f"chassis/{alias}",
+        "model": f"chassis/{model_id}",
         "gateway_url": gateway_url,
     }
 

@@ -19,9 +19,9 @@ const mockMetrics = {
     avg_tokens_per_second: 52.4,
     total_prompt_tokens: 300,
     total_completion_tokens: 180,
-    by_alias: [
+    by_model: [
       {
-        alias: "colab-qwen",
+        model: "colab-qwen",
         requests: 2,
         errors: 0,
         avg_duration_ms: 1500,
@@ -44,7 +44,7 @@ const mockMetrics = {
     {
       request_id: "req_1",
       timestamp: "2026-12-31T13:59:00Z",
-      alias: "colab-qwen",
+      model: "colab-qwen",
       backend_type: "remote_openai",
       status_code: 200,
       duration_ms: 1500,
@@ -126,7 +126,7 @@ describe("MonitoringPage", () => {
             avg_tokens_per_second: null,
             total_prompt_tokens: 0,
             total_completion_tokens: 0,
-            by_alias: [],
+            by_model: [],
             by_backend: [],
           },
           requests: [],

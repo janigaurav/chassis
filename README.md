@@ -37,12 +37,12 @@ uv run --directory apps/backend chassis
 
 ## Features
 
-- **Unified OpenAI gateway (`:4000/v1`):** Model aliases with on-demand local auto-activation, single-hop pre-stream fallback, readiness-gated switching, SSE streaming, payload sanitization, and rotatable local API keys (`ch_local_*`).
-- **Model management and Hugging Face downloads:** Search GGUF repos on Hugging Face, inspect quantization, size, and license metadata, check free disk space, and download with pause/resume and GGUF header checks.
+- **Unified OpenAI gateway (`:4000/v1`):** Single `chassis-default` gateway model that routes directly to your active `ready` runtime (`llama.cpp`, Ollama, or remote endpoint), with SSE streaming, payload sanitization, and rotatable local API keys (`ch_local_*`).
+- **Model management and Hugging Face downloads:** Search GGUF repos on Hugging Face, inspect quantization, size, and license metadata, check free disk space, and download with pause/resume/delete and GGUF header checks.
 - **Local `llama.cpp` supervision:** Binary discovery, GGUF import (`mmproj` pairing and shard detection), `models.ini` preset sync, supervised start/stop/restart, health checks, and logs.
 - **Local Ollama adapter:** Detects a running Ollama server (`http://127.0.0.1:11434`), syncs pulled models, and routes them through `:4000/v1` without starting or stopping your Ollama daemon.
 - **Remote OpenAI-compatible providers and notebook helpers:** Connect any OpenAI-compatible HTTP(S) endpoint (paid or free cloud GPU servers, provider APIs, or the Hugging Face Router preset) with server-side Bearer key injection, or generate an experimental Google Colab or Kaggle `.ipynb` notebook.
-- **Local dashboard:** `Overview`, `Models`, `Runtimes` (with collapsible local hardware details), `API & Integrations` (one-click `opencode.json` setup and `curl`), `Monitoring` (TTFT, `tok/s`, latency chart, error rate, toggleable host stats), `Settings` (manual check and backup-safe self-update), and `Logs`.
+- **Local dashboard:** `Overview`, `Models`, `Runtimes` (with collapsible local hardware details), `API & Integrations` (one-click `opencode.json` setup and `curl`), `Monitoring` (TTFT, `tok/s`, latency chart, error rate, toggleable host stats), `Settings` (manual check and backup-safe self-update), and `Logs` (real-time SSE streaming).
 - **Privacy defaults:** Localhost-only binding, zero telemetry, redacted logs, and in-memory request metrics that don't store prompts or completions.
 
 ## Documentation

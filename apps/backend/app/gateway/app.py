@@ -343,7 +343,7 @@ def create_gateway_app(
                 GatewayRequestRecord(
                     request_id=request_id,
                     timestamp=datetime.now(UTC).isoformat(),
-                    alias=str(requested_alias or ""),
+                    model=str(requested_alias or ""),
                     backend_type=backend_type,
                     status_code=status_code,
                     duration_ms=elapsed_ms,

@@ -248,7 +248,7 @@ export function OverviewPage({
               {recentRequests.slice(0, 6).map((req) => (
                 <div key={req.request_id} className="py-2 flex flex-wrap items-center justify-between gap-2">
                   <span className="min-w-0 font-mono text-[#16181d] break-all">
-                    {req.alias || "(missing)"} {req.stream ? "[SSE]" : ""}
+                    {req.model || "(missing)"} {req.stream ? "[SSE]" : ""}
                   </span>
                   <span className="font-mono text-[#5a606b] shrink-0">
                     HTTP {req.status_code} | {req.duration_ms} ms

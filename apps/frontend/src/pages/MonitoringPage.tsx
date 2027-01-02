@@ -73,7 +73,7 @@ function LatencyBars({ requests }: { requests: GatewayRequestItem[] }) {
               rx={2}
               fill={fill}
             >
-              <title>{`${item.alias || "(missing)"} | HTTP ${item.status_code} | ${formatMs(item.duration_ms)}${item.tokens_per_second ? ` | ${formatTps(item.tokens_per_second)}` : ""}`}</title>
+              <title>{`${item.model || "(missing)"} | HTTP ${item.status_code} | ${formatMs(item.duration_ms)}${item.tokens_per_second ? ` | ${formatTps(item.tokens_per_second)}` : ""}`}</title>
             </rect>
           );
         })}
@@ -351,7 +351,7 @@ export function MonitoringPage() {
               <div className="px-5 py-3 border-b border-[#e2dfd7]">
                 <h2 className="text-sm font-semibold text-[#16181d]">By Gateway Model</h2>
               </div>
-              {summary.by_alias.length === 0 ? (
+              {summary.by_model.length === 0 ? (
                 <p className="p-5 text-sm text-[#5a606b]">No gateway traffic recorded yet.</p>
               ) : (
                 <div className="overflow-x-auto">
@@ -367,9 +367,9 @@ export function MonitoringPage() {
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-[#efede7] font-mono">
-                      {summary.by_alias.map((row) => (
-                        <tr key={row.alias}>
-                          <td className="px-4 py-2 text-[#16181d]">{row.alias}</td>
+                      {summary.by_model.map((row) => (
+                        <tr key={row.model}>
+                          <td className="px-4 py-2 text-[#16181d]">{row.model}</td>
                           <td className="px-4 py-2">{row.requests}</td>
                           <td className="px-4 py-2">{row.errors}</td>
                           <td className="px-4 py-2">{formatMs(row.avg_duration_ms)}</td>
@@ -450,7 +450,7 @@ export function MonitoringPage() {
                         <td className="px-4 py-2 text-[#5a606b]">
                           {new Date(req.timestamp).toLocaleTimeString()}
                         </td>
-                        <td className="px-4 py-2 text-[#16181d]">{req.alias || "(missing)"}</td>
+                        <td className="px-4 py-2 text-[#16181d]">{req.model || "(missing)"}</td>
                         <td className="px-4 py-2 text-[#5a606b]">{req.backend_type}</td>
                         <td className="px-4 py-2 text-[#5a606b]">
                           {req.stream ? "SSE" : "JSON"}

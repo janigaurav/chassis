@@ -28,7 +28,7 @@ def _percentile(values: list[float], pct: float) -> float | None:
 class GatewayRequestRecord:
     request_id: str
     timestamp: str
-    alias: str
+    model: str
     backend_type: str
     status_code: int
     duration_ms: float
@@ -90,16 +90,16 @@ class GatewayMetricsBuffer:
         prompt_tokens = sum(item.prompt_tokens or 0 for item in items)
         completion_tokens = sum(item.completion_tokens or 0 for item in items)
 
-        alias_buckets: dict[str, list[GatewayRequestRecord]] = {}
+        model_buckets: dict[str, list[GatewayRequestRecord]] = {}
         backend_buckets: dict[str, list[GatewayRequestRecord]] = {}
         for item in items:
-            alias_key = item.alias or "(missing)"
-            alias_buckets.setdefault(alias_key, []).append(item)
+            model_key = item.model or "(missing)"
+            model_buckets.setdefault(model_key, []).append(item)
             backend_buckets.setdefault(item.backend_type or "none", []).append(item)
 
-        by_alias = [
+        by_model = [
             {
-                "alias": alias_key,
+                "model": model_key,
                 "requests": len(bucket),
                 "errors": sum(1 for x in bucket if x.status_code >= 400 and x.status_code != 499),
                 "avg_duration_ms": _mean([x.duration_ms for x in bucket if x.status_code < 400]),
@@ -109,8 +109,8 @@ class GatewayMetricsBuffer:
                 ),
                 "completion_tokens": sum(x.completion_tokens or 0 for x in bucket),
             }
-            for alias_key, bucket in sorted(
-                alias_buckets.items(), key=lambda pair: len(pair[1]), reverse=True
+            for model_key, bucket in sorted(
+                model_buckets.items(), key=lambda pair: len(pair[1]), reverse=True
             )
         ]
 
@@ -143,7 +143,7 @@ class GatewayMetricsBuffer:
             "avg_tokens_per_second": _mean(tps_vals),
             "total_prompt_tokens": prompt_tokens,
             "total_completion_tokens": completion_tokens,
-            "by_alias": by_alias,
+            "by_model": by_model,
             "by_backend": by_backend,
         }
 

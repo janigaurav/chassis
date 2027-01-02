@@ -360,7 +360,6 @@ describe("App", () => {
             path: "C:\\demo\\opencode.json",
             backup_path: "C:\\demo\\opencode.json.chassis.bak",
             updated_existing: true,
-            alias: "chassis-default",
             model: "chassis/chassis-default",
             gateway_url: "http://127.0.0.1:4000/v1",
           }),
@@ -405,7 +404,6 @@ describe("App", () => {
         method: "POST",
         body: JSON.stringify({
           scope: "global",
-          alias: "chassis-default",
           context_limit: 8192,
           output_limit: 2048,
           set_default_model: true,

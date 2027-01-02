@@ -29,7 +29,6 @@ def test_configure_opencode_creates_merges_and_backs_up(
             json={
                 "scope": "project",
                 "project_dir": str(project_dir),
-                "alias": "coding-fast",
                 "context_limit": 16384,
                 "output_limit": 4096,
                 "set_default_model": True,
@@ -42,10 +41,10 @@ def test_configure_opencode_creates_merges_and_backs_up(
         assert body["updated_existing"] is False
         assert body["backup_path"] is None
         data = json.loads(cfg_path.read_text(encoding="utf-8"))
-        assert data["model"] == "chassis/coding-fast"
+        assert data["model"] == "chassis/chassis-default"
         assert data["provider"]["chassis"]["options"]["apiKey"] == key
         assert data["provider"]["chassis"]["options"]["baseURL"] == "http://127.0.0.1:4000/v1"
-        assert data["provider"]["chassis"]["models"]["coding-fast"]["limit"] == {
+        assert data["provider"]["chassis"]["models"]["chassis-default"]["limit"] == {
             "context": 16384,
             "output": 4096,
         }
@@ -66,7 +65,6 @@ def test_configure_opencode_creates_merges_and_backs_up(
             json={
                 "scope": "project",
                 "project_dir": str(project_dir),
-                "alias": "colab-qwen",
                 "context_limit": 8192,
                 "output_limit": 2048,
                 "set_default_model": False,
@@ -84,7 +82,7 @@ def test_configure_opencode_creates_merges_and_backs_up(
         assert merged["model"] == "other/my-default"
         assert merged["provider"]["other"] == {"name": "Other"}
         assert "old-alias" in merged["provider"]["chassis"]["models"]
-        assert "colab-qwen" in merged["provider"]["chassis"]["models"]
+        assert "chassis-default" in merged["provider"]["chassis"]["models"]
 
 
 def test_configure_opencode_validation_and_global_scope(
@@ -104,7 +102,6 @@ def test_configure_opencode_validation_and_global_scope(
             json={
                 "scope": "project",
                 "project_dir": str(tmp_path / "nope"),
-                "alias": "coding-fast",
             },
         )
         assert missing.status_code == 404
@@ -120,7 +117,6 @@ def test_configure_opencode_validation_and_global_scope(
             json={
                 "scope": "project",
                 "project_dir": str(bad_dir),
-                "alias": "coding-fast",
             },
         )
         assert conflict.status_code == 409
@@ -129,11 +125,11 @@ def test_configure_opencode_validation_and_global_scope(
         # Global scope creates ~/.config/opencode/opencode.json
         glob_res = client.post(
             "/api/v1/settings/integrations/opencode",
-            json={"scope": "global", "alias": "coding-fast"},
+            json={"scope": "global"},
         )
         assert glob_res.status_code == 200
         global_file = fake_home / ".config" / "opencode" / "opencode.json"
         assert global_file.is_file()
         assert json.loads(global_file.read_text(encoding="utf-8"))["model"] == (
-            "chassis/coding-fast"
+            "chassis/chassis-default"
         )

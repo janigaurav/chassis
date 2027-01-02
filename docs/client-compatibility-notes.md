@@ -31,6 +31,6 @@ Chassis explicitly rejects unsupported parameters with HTTP `400` (`error.code: 
 
 ## OpenCode Tips
 
-- Point `baseURL` at `http://127.0.0.1:4000/v1` and use a `ready` alias (the Integrations page selects the first enabled `ready` alias automatically).
+- Point `baseURL` at `http://127.0.0.1:4000/v1` and use `chassis/chassis-default` (which routes automatically to whichever runtime is currently active and `ready`).
 - OpenCode sends a session-title request and the main agent turn in parallel at startup. Use `parallel=2` on Colab/remote `llama-server` or pass `--title` in headless CLI runs.
 - Large global MCP servers (dozens of tool schemas) can consume a small local/Colab model's context window quickly.
